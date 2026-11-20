@@ -211,7 +211,7 @@ function implementingAction(status, delivery, capabilities, gates) {
  * scope/final 有审核也仍要人；IMPLEMENTING 按任务运行态派发，修未完不派后续任务。
  */
 export function nextAction(input = {}) {
-  const { status, delivery, gates = {}, capabilities = {}, acceptance } = input
+  const { status, delivery, gates = {}, capabilities = {}, acceptance, intent } = input
   const cap = capabilityOf(capabilities)
   if (!status || typeof status !== 'object') {
     return action('blocked', { control: { version: null } }, { reason: 'missing status', capability: cap })
@@ -219,7 +219,19 @@ export function nextAction(input = {}) {
 
   switch (status.state) {
     case 'COMPLETE':
-      return action('complete', status, { capability: cap })
+      // 已验收的历史不能重开；有新修复请求时创建关联的新工作区。
+      if (intent === 'bugfix') {
+        return action('start_follow_up', status, {
+          capability: cap,
+          reason: 'completed feature is history; create a linked bugfix feature and update its requirement context',
+          inputPaths: status.contextWiki?.path ? [status.contextWiki.path] : [],
+        })
+      }
+      return action('complete', status, {
+        capability: cap,
+        reason: 'feature is complete; a new bugfix requires intent=bugfix and a linked follow-up',
+        inputPaths: status.contextWiki?.path ? [status.contextWiki.path] : [],
+      })
     case 'BLOCKED':
       return action('blocked', status, { capability: cap, reason: 'feature is BLOCKED' })
     case 'INGEST':
@@ -331,7 +343,8 @@ async function readJsonOrNull(featureDir, relative) {
 export async function computeNext(featureDir, options = {}) {
   const resolved = path.resolve(featureDir)
   const current = await readFeature(resolved)
-  const status = await reconcileArtifacts(resolved, {
+  // 已完成需求的原批准与验收证据是历史快照；查询后续修复不能清空它们。
+  const status = current.state === 'COMPLETE' ? current : await reconcileArtifacts(resolved, {
     expectedVersion: current.control.version,
     actor: options.actor || 'orchestrator',
   })
@@ -345,6 +358,7 @@ export async function computeNext(featureDir, options = {}) {
     delivery,
     gates: options.gates,
     capabilities,
+    intent: options.intent,
     acceptance: delivery?.schemaVersion === 2 && ['VERIFYING', 'FINAL_REVIEW'].includes(status.state)
       ? await acceptanceReadiness(resolved, { includeManual: false }) : undefined,
   })

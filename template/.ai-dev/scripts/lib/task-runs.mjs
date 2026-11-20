@@ -10,6 +10,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { nextAction } from './orchestrator.mjs'
+import { inspectContextWiki } from './context-wiki.mjs'
 import { mutateFeature, readFeature, StoreError } from './workspace-store.mjs'
 import { assertAcceptanceReady } from './acceptance.mjs'
 
@@ -57,6 +58,21 @@ function sameReport(left, right) {
   return sha256(Buffer.from(JSON.stringify(left))) === sha256(Buffer.from(JSON.stringify(right)))
 }
 
+async function taskFilesChanged(projectRoot, allowed, wikiPath) {
+  for (const [relative, before] of Object.entries(allowed || {})) {
+    if (relative === wikiPath) continue
+    const absolute = path.resolve(projectRoot, relative)
+    const inside = path.relative(projectRoot, absolute)
+    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new StoreError('PATH_ESCAPE', `Illegal task path: ${relative}`)
+    let current = null
+    try { current = sha256(await readFile(absolute)) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    if (current !== (before.sha256 || null)) return true
+  }
+  return false
+}
+
 function runningAttempt(status) {
   const taskId = status.runtime?.activeTaskId
   const result = taskId ? status.runtime?.taskResults?.[taskId] : null
@@ -80,6 +96,7 @@ export async function startTask(featureDir, input = {}) {
   }
 
   const status = await readFeature(resolved)
+  if (status.state === 'COMPLETE') throw new StoreError('COMPLETE_IS_HISTORY', 'Create a linked follow-up feature instead')
   const projectRoot = status.project?.root
   if (!projectRoot) throw new StoreError('MISSING_PROJECT', 'status.project.root is required')
   if (status.control.version !== expectedVersion) {
@@ -164,6 +181,7 @@ export async function acceptTaskResult(featureDir, report, options = {}) {
   }
 
   const status = await readFeature(resolved)
+  if (status.state === 'COMPLETE') throw new StoreError('COMPLETE_IS_HISTORY', 'Create a linked follow-up feature instead')
   if (status.control.version !== expectedVersion) {
     throw new StoreError(
       'VERSION_CONFLICT',
@@ -171,12 +189,26 @@ export async function acceptTaskResult(featureDir, report, options = {}) {
     )
   }
 
-  const { dir, storedResult } = await loadAttemptFiles(resolved, report.taskId, report.attemptId)
+  const { dir, request, beforeFiles, storedResult } = await loadAttemptFiles(resolved, report.taskId, report.attemptId)
   const current = status.runtime?.attempts?.[report.taskId]?.current
   if (current && current !== report.attemptId) {
     throw new StoreError('STALE_ATTEMPT', `Attempt ${report.attemptId} is not current (${current})`)
   }
   if (mapResultStatus(report) === 'review_pending' && !(report.status === 'DONE_WITH_CONCERNS' && concernsNeedHuman(report))) {
+    if ((status.followUpOf || request.changeKind === 'bugfix') && (report.changedFiles.some((file) => file !== status.contextWiki?.path) ||
+        await taskFilesChanged(status.project.root, beforeFiles.allowed, status.contextWiki?.path))) {
+      const wiki = await inspectContextWiki(status)
+      const before = beforeFiles.allowed?.[wiki.path]
+      if (!request.allowedFiles?.some((file) => file.path === wiki.path) || !before?.sha256) {
+        throw new StoreError('CONTEXT_WIKI_BASELINE_MISSING', 'Prepare the task again with its bound Wiki in the snapshot')
+      }
+      if (before.sha256 === wiki.sha256) {
+        throw new StoreError('CONTEXT_WIKI_NOT_UPDATED', `Update ${wiki.path} for this bugfix before verification`)
+      }
+      if (!report.changedFiles.includes(wiki.path)) {
+        throw new StoreError('CONTEXT_WIKI_NOT_RECORDED', `Include ${wiki.path} in the task changedFiles`)
+      }
+    }
     await assertAcceptanceReady(resolved, { scope: 'task', taskId: report.taskId, attemptId: report.attemptId, verificationIds: report.verificationIds })
   }
   if (storedResult && sameReport(storedResult, report) && status.runtime?.taskResults?.[report.taskId]?.resultRef === path.relative(resolved, path.join(dir, 'result.json'))) {

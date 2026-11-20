@@ -88,6 +88,19 @@ test('baseline project inputs do not invalidate plan snapshot when source code c
   assert.equal((await verifySnapshot(featureDir, s)).fresh, true)
 })
 
+test('task evidence becomes stale when the bound Wiki changes even if Git ignores it', async () => {
+  const { featureDir, projectRoot } = await makeFeature()
+  await writeFile(path.join(projectRoot, '.gitignore'), '.rag-context/\n')
+  const status = JSON.parse(await readFile(path.join(featureDir, 'status.json'), 'utf8'))
+  const wiki = path.join(projectRoot, status.contextWiki.path)
+  const snapshot = await captureSnapshot(featureDir, {
+    gate: 'task', taskId: 'T1', inputs: [{ space: 'project', path: 'src/app.js' }],
+  })
+  assert.ok(snapshot.inputs.some((item) => item.path === status.contextWiki.path))
+  await writeFile(wiki, '需求上下文已更新')
+  assert.equal((await verifySnapshot(featureDir, snapshot)).fresh, false)
+})
+
 test('init writes code-baseline.json', async () => {
   const { featureDir } = await makeFeature()
   const baseline = JSON.parse(await readFile(path.join(featureDir, 'revisions/code-baseline.json'), 'utf8'))

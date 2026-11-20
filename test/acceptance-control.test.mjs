@@ -16,6 +16,7 @@ import { acceptReview } from '../template/.ai-dev/scripts/lib/reviews.mjs'
 import { evaluateGate } from '../template/.ai-dev/scripts/lib/gates.mjs'
 import { reconcileArtifacts } from '../template/.ai-dev/scripts/lib/consistency.mjs'
 import { resolveArtifacts } from '../template/.ai-dev/scripts/update-consistency.mjs'
+import { createFeatureWorkspace } from '../template/.ai-dev/scripts/init-change.mjs'
 
 async function syncResults(featureDir) {
   await reconcileArtifacts(featureDir)
@@ -61,11 +62,23 @@ test('CLI cannot skip acceptance; automatic readiness permits manual review and 
   await syncResults(f.featureDir)
   await assert.rejects(async () => recordHumanApproval(f.featureDir, { gate: 'final', actor: 'simulated-human', decisionRef: 'test-final', expectedVersion: (await readFeature(f.featureDir)).control.version }), (error) => error.errors.some((item) => item.code === 'FINAL_REVIEW_REQUIRED'))
   const snapshot = await captureSnapshot(f.featureDir, { gate: 'final' })
-  const request = { requestId: 'REVIEW-FINAL', gate: 'final', taskId: null, snapshotId: snapshot.id, implementerRunId: 'sim-implementer', requiredRuleIds: ['TEST-EVIDENCE'] }
-  const report = { schemaVersion: 1, requestId: request.requestId, gate: 'final', taskId: null, snapshotId: snapshot.id, reviewer: { runId: 'sim-reviewer', host: 'fixture', model: 'protocol-simulation', independence: 'independent' }, verdict: 'pass', specVerdict: 'pass', qualityVerdict: 'pass', checks: [{ ruleId: 'TEST-EVIDENCE', result: 'pass', evidence: ['fixture'], verificationRefs: [{ caseId: 'TC-1', runId: browser.id, recordMaterialId: 'M-RUN', outputMaterialId: 'M-OUTPUT' }] }], findings: [] }
-  await assert.rejects(async () => acceptReview(f.featureDir, { ...report, checks: [{ ...report.checks[0], verificationRefs: [] }] }, { request, expectedVersion: (await readFeature(f.featureDir)).control.version }), { code: 'MISSING_VERIFICATION_REF' })
+  const request = { requestId: 'REVIEW-FINAL', gate: 'final', taskId: null, snapshotId: snapshot.id, implementerRunId: 'sim-implementer', requiredRuleIds: ['TEST-EVIDENCE', 'FINAL-TRACE', 'FINAL-QUALITY'] }
+  const report = { schemaVersion: 1, requestId: request.requestId, gate: 'final', taskId: null, snapshotId: snapshot.id, reviewer: { runId: 'sim-reviewer', host: 'fixture', model: 'protocol-simulation', independence: 'independent' }, verdict: 'pass', specVerdict: 'pass', qualityVerdict: 'pass', checks: [{ ruleId: 'TEST-EVIDENCE', result: 'pass', evidence: ['fixture'], verificationRefs: [{ caseId: 'TC-1', runId: browser.id, recordMaterialId: 'M-RUN', outputMaterialId: 'M-OUTPUT' }] }, { ruleId: 'FINAL-TRACE', result: 'pass', evidence: ['wiki'] }, { ruleId: 'FINAL-QUALITY', result: 'pass', evidence: ['code comments'] }], findings: [] }
+  await assert.rejects(async () => acceptReview(f.featureDir, { ...report, checks: [{ ...report.checks[0], verificationRefs: [] }, ...report.checks.slice(1)] }, { request, expectedVersion: (await readFeature(f.featureDir)).control.version }), { code: 'MISSING_VERIFICATION_REF' })
   await acceptReview(f.featureDir, report, { request, expectedVersion: (await readFeature(f.featureDir)).control.version })
   await recordHumanApproval(f.featureDir, { gate: 'final', actor: 'simulated-human', decisionRef: 'test-final', expectedVersion: (await readFeature(f.featureDir)).control.version })
   await transitionFeature(f.featureDir, 'COMPLETE', { actor: 'test', expectedVersion: (await readFeature(f.featureDir)).control.version })
-  assert.equal((await readFeature(f.featureDir)).state, 'COMPLETE')
+  const completed = await readFeature(f.featureDir)
+  assert.equal(completed.state, 'COMPLETE')
+
+  const intentPath = path.join(f.root, 'bugfix-intent.json')
+  await writeFile(intentPath, JSON.stringify({ intent: 'bugfix' }))
+  const controlScript = path.resolve('template/.ai-dev/scripts/workflow-control.mjs')
+  const next = JSON.parse(execFileSync(process.execPath, [controlScript, f.featureDir, 'next', '--request', intentPath], { encoding: 'utf8' }))
+  assert.equal(next.action.type, 'start_follow_up')
+  const followUpDir = await createFeatureWorkspace(f.root, { id: 'REQ-FIX', title: '修复已有行为', followUp: completed.id })
+  const followUp = await readFeature(followUpDir)
+  assert.equal(followUp.state, 'INGEST')
+  assert.equal(followUp.contextWiki.path, completed.contextWiki.path)
+  assert.deepEqual(await readFeature(f.featureDir), completed)
 })

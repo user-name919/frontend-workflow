@@ -1,4 +1,5 @@
 import { observedEvidence } from './helpers/acceptance.mjs'
+import { fillContextWiki } from './helpers/context-wiki.mjs'
 /**
  * Protocol simulation with a fake worker. This is not a live multi-agent host run.
  */
@@ -95,6 +96,7 @@ async function makeFeature() {
     idSource: 'user',
     title: 'E2E protocol',
   })
+  await fillContextWiki(featureDir)
   await writeFile(path.join(featureDir, 'artifacts/analysis/intake.json'), `${JSON.stringify(intake(), null, 2)}\n`)
   await writeFile(path.join(featureDir, 'artifacts/design/delivery.json'), `${JSON.stringify(inspectionDelivery(delivery()), null, 2)}\n`)
   await writeFile(path.join(featureDir, 'artifacts/design/frontend-spec.md'), '# Spec\n\n## FR-1 retry\n\n## FR-2 form\n')
@@ -161,6 +163,30 @@ test('installed workflow CLI waits for human at each pre-code gate with reviewer
     assert.equal(result.action.type, 'await_human')
     assert.equal(result.action.gate, gate)
   }
+})
+
+test('completed feature routes a bugfix request without changing its historical status', async (t) => {
+  const { projectRoot, featureDir } = await makeFeature()
+  t.after(() => rm(projectRoot, { recursive: true, force: true }))
+  const current = await readFeature(featureDir)
+  await mutateFeature(
+    featureDir,
+    { expectedVersion: current.control.version, event: { type: 'test.seed', actor: 'test' } },
+    (draft) => {
+      draft.state = 'COMPLETE'
+      draft.contextWiki = { path: '.rag-context/已有需求.md' }
+      draft.approvals.final = { approvedBy: 'human', approvedAt: '2026-11-20', decisionRef: 'final' }
+    },
+  )
+  const before = await readFeature(featureDir)
+  const requestPath = path.join(projectRoot, 'bugfix-request.json')
+  await writeFile(requestPath, JSON.stringify({ intent: 'bugfix' }))
+  const controlScript = await realpath(path.join(projectRoot, '.ai-dev/scripts/workflow-control.mjs'))
+  const { stdout } = await execFile(process.execPath, [controlScript, featureDir, 'next', '--request', requestPath], { cwd: projectRoot })
+  const result = JSON.parse(stdout)
+  assert.equal(result.action.type, 'start_follow_up')
+  assert.deepEqual(result.action.inputPaths, ['.rag-context/已有需求.md'])
+  assert.deepEqual(await readFeature(featureDir), before)
 })
 
 test('protocol simulation: two tasks, spec fail repair, stale report, BLOCKED resume, final human', async () => {
@@ -255,6 +281,7 @@ test('protocol simulation: two tasks, spec fail repair, stale report, BLOCKED re
     hostRunId: 'IMPL-2',
     expectedVersion: (await readFeature(featureDir)).control.version,
   })
+  await fillContextWiki(featureDir, '修复重试入口')
   const taskVer1b = await runVerification(featureDir, { scope: 'task', taskId: 'T1', attemptId: 'A2', checkId: 'T1-CHECK-0' })
   await acceptTaskResult(
     featureDir,
@@ -264,7 +291,7 @@ test('protocol simulation: two tasks, spec fail repair, stale report, BLOCKED re
       hostRunId: 'IMPL-2',
       status: 'DONE',
       summary: 'fixed retry',
-      changedFiles: ['src/retry.js'],
+      changedFiles: ['src/retry.js', (await readFeature(featureDir)).contextWiki.path],
       verificationIds: [taskVer1b.id],
       concerns: [],
       exportedInterfaces: [{ contract: 'retry(fn)' }],
@@ -410,6 +437,12 @@ test('protocol simulation: two tasks, spec fail repair, stale report, BLOCKED re
     requiredRuleIds: ['FINAL-INTEGRATION', 'FINAL-TRACE', 'FINAL-QUALITY', 'FINAL-HUMAN-ITEMS'],
     implementerRunId: 'IMPL-3',
   }
+  const missingAudit = { ...finalRequest, requiredRuleIds: ['FINAL-INTEGRATION'] }
+  await assert.rejects(acceptReview(featureDir, passReport(missingAudit), {
+    request: missingAudit,
+    expectedVersion: (await readFeature(featureDir)).control.version,
+    snapshot: finalSnap,
+  }), { code: 'CONTEXT_REVIEW_REQUIRED' })
   await acceptReview(featureDir, passReport(finalRequest), {
     request: finalRequest,
     expectedVersion: (await readFeature(featureDir)).control.version,

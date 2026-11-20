@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { traceCli } from './lib/monitor-events.mjs'
+import { ensureContextWiki } from './lib/context-wiki.mjs'
 import { captureSnapshot } from './lib/snapshots.mjs'
 import { readFeature, StoreError } from './lib/workspace-store.mjs'
 
@@ -142,7 +143,10 @@ export async function prepareTask(featureDir, taskId, options = {}) {
   const resolved = path.resolve(featureDir)
   if (!isNonEmptyString(taskId)) throw new StoreError('INVALID_REQUEST', 'taskId is required')
 
-  const status = await readFeature(resolved)
+  let status = await readFeature(resolved)
+  if (status.state === 'COMPLETE') {
+    throw new StoreError('COMPLETE_IS_HISTORY', 'Create a linked bugfix feature instead of preparing a task on completed work')
+  }
   const projectRoot = status.project?.root
   // 没有真实项目根就无法做 before 哈希，不能生成可执行 brief。
   if (!isNonEmptyString(projectRoot)) throw new StoreError('MISSING_PROJECT', 'status.project.root is required')
@@ -150,9 +154,15 @@ export async function prepareTask(featureDir, taskId, options = {}) {
   const intake = await readJson(path.join(resolved, 'artifacts/analysis/intake.json'))
   const delivery = await readJson(path.join(resolved, 'artifacts/design/delivery.json'))
   const definedTask = (delivery.tasks || []).find((item) => item.id === taskId)
-  const task = definedTask && { ...definedTask, verify: taskChecks(delivery, definedTask) }
-  // 未知 taskId 直接失败，避免为计划外工作生成 brief。
-  if (!task) throw new StoreError('UNKNOWN_TASK', `Task ${taskId} is not in delivery.json`)
+  if (!definedTask) throw new StoreError('UNKNOWN_TASK', `Task ${taskId} is not in delivery.json`)
+  status = await ensureContextWiki(resolved)
+  const task = {
+    ...definedTask,
+    files: (definedTask.files || []).some((file) => file.path === status.contextWiki.path)
+      ? definedTask.files
+      : [...(definedTask.files || []), { path: status.contextWiki.path, operation: 'modify' }],
+    verify: taskChecks(delivery, definedTask),
+  }
 
   const attemptCount = Number(status.runtime?.attempts?.[taskId]?.count || 0)
   const attemptId = options.attemptId || `A${attemptCount + 1}`
@@ -204,6 +214,7 @@ export async function prepareTask(featureDir, taskId, options = {}) {
     attemptId,
     approvedPlanSnapshotId: status.approvals?.plan?.snapshotId || null,
     beforeSnapshotId: snapshot.id,
+    changeKind: (options.bugfix === true || Boolean(status.followUpOf) || status.runtime?.taskResults?.[taskId]?.status === 'repairing') ? 'bugfix' : 'feature',
     allowedFiles: task.files || [],
     commands: task.verify || [],
     testCases: (delivery.testCases || []).filter((tc) => tc.requiredAt.includes(`task:${taskId}`)),
@@ -237,6 +248,8 @@ export async function prepareTask(featureDir, taskId, options = {}) {
       'Do not dispatch a reviewer',
       'Do not invent product decisions',
       'Keep unrelated dirty files unchanged',
+      `Maintain ${status.contextWiki.path} from confirmed sources and actual code before verification; record this feature ID and any bugfix root cause and change`,
+      'Add concise Chinese comments at changed business logic entry points and non-obvious branches or boundaries, explaining purpose and verified reasons; if none are appropriate, explain why in the review. Do not add line-by-line filler or invent business rules',
     ],
     depInterfaces,
     searchRecords,
@@ -265,17 +278,20 @@ async function main(argv) {
     throw new StoreError('INVALID_REQUEST', 'Usage: node prepare-task.mjs <feature-dir> <taskId> [--attempt A1]')
   }
   let attemptId
+  let bugfix = false
   const searchRecords = []
   for (let index = 0; index < rest.length; index += 1) {
     if (rest[index] === '--attempt') {
       attemptId = rest[++index]
+    } else if (rest[index] === '--bugfix') {
+      bugfix = true
     } else if (rest[index] === '--search') {
       searchRecords.push(JSON.parse(rest[++index]))
     } else {
       throw new StoreError('INVALID_REQUEST', `Unknown argument: ${rest[index]}`)
     }
   }
-  const result = await prepareTask(featureDir, taskId, { attemptId, searchRecords })
+  const result = await prepareTask(featureDir, taskId, { attemptId, searchRecords, bugfix })
   console.log(JSON.stringify({ ok: true, ...result }, null, 2))
 }
 

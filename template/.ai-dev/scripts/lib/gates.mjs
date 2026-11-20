@@ -9,6 +9,7 @@ import { access, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 
 import { validateIntake } from './intake.mjs'
+import { inspectContextWiki } from './context-wiki.mjs'
 import { validateDelivery, validateDeliveryAsync } from './delivery.mjs'
 import { readFeature } from './workspace-store.mjs'
 import { blockingStale, readGraph } from './consistency.mjs'
@@ -262,6 +263,13 @@ export async function evaluateGate(featureDir, gate, options = {}) {
   }
 
   if (gate === 'final') {
+    if (status.state !== 'COMPLETE') {
+      try {
+        await inspectContextWiki(status)
+      } catch (error) {
+        errors.push(err(error.code || 'CONTEXT_WIKI_ERROR', error.message))
+      }
+    }
     // P02: require execution evidence slots; do not invent passed results.
     const taskResults = status.runtime?.taskResults || {}
     const deliveryBundle = await readJson(resolved, 'artifacts/design/delivery.json')

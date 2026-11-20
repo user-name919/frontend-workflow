@@ -123,6 +123,12 @@ test('decision table: ingest, reviews, implementing, terminal', () => {
   assert.equal(finalAwait.type, 'await_human')
 
   assert.equal(nextAction({ status: status('COMPLETE') }).type, 'complete')
+  const followUp = nextAction({
+    status: status('COMPLETE', { contextWiki: { path: '.rag-context/需求.md' } }),
+    intent: 'bugfix',
+  })
+  assert.equal(followUp.type, 'start_follow_up')
+  assert.deepEqual(followUp.inputPaths, ['.rag-context/需求.md'])
   assert.equal(nextAction({ status: status('BLOCKED') }).type, 'blocked')
 })
 

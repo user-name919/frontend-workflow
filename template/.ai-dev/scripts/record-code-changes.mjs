@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { traceCli } from './lib/monitor-events.mjs'
-import { mutateFeature, readFeature } from './lib/workspace-store.mjs'
+import { mutateFeature, readFeature, StoreError } from './lib/workspace-store.mjs'
 
 const execFile = promisify(execFileCallback)
 
@@ -113,6 +113,7 @@ export async function recordCodeChanges(rawFeatureDir, rawPaths, options = {}) {
   if (!rawPaths?.length) throw new Error('At least one changed file path is required')
   const featureDir = await realpath(path.resolve(rawFeatureDir))
   const status = await readFeature(featureDir)
+  if (status.state === 'COMPLETE') throw new StoreError('COMPLETE_IS_HISTORY', 'Record bugfix changes in a linked follow-up feature')
   const expectedVersion = Number.isInteger(options.expectedVersion)
     ? options.expectedVersion
     : status.control.version
@@ -120,7 +121,9 @@ export async function recordCodeChanges(rawFeatureDir, rawPaths, options = {}) {
   const gitRoot = await realpath(await git(projectRoot, 'rev-parse', '--show-toplevel'))
   if (projectRoot !== gitRoot) throw new Error('status.json project root does not match the Git repository')
 
-  const uniquePaths = [...new Set(rawPaths)].map(rawPath => projectPath(projectRoot, rawPath))
+  // Wiki 属于本次需求交付；自动纳入清单，避免调用方只列业务代码时漏掉文档。
+  const uniquePaths = [...new Set([...rawPaths, ...(status.contextWiki?.path ? [status.contextWiki.path] : [])])]
+    .map(rawPath => projectPath(projectRoot, rawPath))
   const initialPaths = new Set((status.project.initialChanges || []).map(change => change.path))
   const files = []
   for (const file of uniquePaths) {

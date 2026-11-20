@@ -39,7 +39,9 @@ INGEST
   -> COMPLETE
 ```
 
-任何状态都可以转为 `BLOCKED`。默认各审核点需在 `status.json` 中记录人工批准后才能通过；已有或明确授权的 spec/plan 委派仍按下述协议处理。
+未完成的状态可以转为 `BLOCKED`。默认各审核点需在 `status.json` 中记录人工批准后才能通过；已有或明确授权的 spec/plan 委派仍按下述协议处理。
+
+`COMPLETE` 是历史终态。后续 Bug 修复使用 `next --request <json文件>`，请求内容为 `{"intent":"bugfix"}`，然后按 `start_follow_up` 用 `init-change.mjs --follow-up <原需求ID>` 建立新需求，复用原 Wiki 和确认依据；不能因旧需求已完成而结束本次修复，也不重写旧批准。
 
 `state` 只表示当前执行阶段，`status.json.consistency` 单独记录产物修订号、过期产物和最近一次变更。修改上游产物时保持当前 state，在当前阶段同步刷新下游产物，不通过回退状态重跑流程。
 
@@ -93,7 +95,7 @@ node .ai-dev/scripts/record-review.mjs <feature-dir> validate --request request.
 node .ai-dev/scripts/record-review.mjs <feature-dir> accept --request request.json --report report.json
 ```
 
-编排下一步（先 reconcile，不创建 run）。主 Agent 写产物和改代码。任务进入 `review_pending` 后**立刻**派审核子 Agent，不要等用户打字。子 Agent 必须写出审了哪些、通过/未通过/无法确定及原因；通过则给主 Agent 抛 `review.passed` 并 `next`，无法确定必须告诉用户。Cursor `stop` hook 在主 Agent 停下来未派时自动补一句。Node 不能自己 Task/spawn。
+编排下一步（进行中先 reconcile，`COMPLETE` 只读取历史状态；不创建 run）。主 Agent 写产物和改代码。任务进入 `review_pending` 后**立刻**派审核子 Agent，不要等用户打字。子 Agent 必须写出审了哪些、通过/未通过/无法确定及原因；通过则给主 Agent 抛 `review.passed` 并 `next`，无法确定必须告诉用户。Cursor `stop` hook 在主 Agent 停下来未派时自动补一句。Node 不能自己 Task/spawn。
 
 ```bash
 node .ai-dev/scripts/workflow-control.mjs <feature-dir> next
@@ -109,7 +111,7 @@ node .ai-dev/scripts/run-verification.mjs <feature-dir> --request verify.json
 
 ## 产物一致性
 
-需求开发同时维护真实项目根目录的 `.rag-context/<具体需求名称>.md`，详见 [需求上下文与业务注释](requirement-context.md) 和 [摘要模板](templates/requirement-context.md)。分析/规则确认、方案变化、任务完成时同步相应内容；plan 将其列入相关任务文件，任务验收前先完成更新。全部开发完成后，先对照最终代码核查摘要与业务注释，再运行整单验收并制包交审。摘要随本需求变更清单交付，审核时直接对照原始来源与代码；不能以摘要代替来源或批准。
+初始化需求时自动创建并绑定 `.rag-context/<具体需求名称>.md` 草稿，主 Agent 按 [需求上下文与业务注释](requirement-context.md) 填写六部分并移除草稿标记。分析/规则确认、方案变化、任务完成时同步；Bug 修复复用并更新原 Wiki。任务简报和最终变更清单自动包含该文档；验证和审核快照绑定它的当前内容。整单审核前检查文档结构、需求 ID 和代码注释；语义仍须独立审核，不能以摘要代替来源或批准。
 
 修改已经生成的产物前，传入它相对需求 Workspace 的路径：
 

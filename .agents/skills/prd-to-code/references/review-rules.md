@@ -33,7 +33,7 @@ Required rule IDs are listed on each review request. Reports must include a chec
 | --- | --- |
 | SPEC-COVERAGE | Diff satisfies linked requirements / acceptance; the requirement context reflects current confirmed rules and actual implementation |
 | NO-EXTRA-SCOPE | No unexplained extra behavior |
-| CODE-QUALITY | Matches repo conventions; no obvious defects; complex business branches and subtle boundaries have concise Chinese comments with supported reasons, without obsolete or invented rationale |
+| CODE-QUALITY | Directly inspect changed core business entry points and non-obvious branches for concise Chinese comments explaining responsibilities and supported reasons; identify the locations or explain specifically why comments are unnecessary. Missing necessary comments require repair; no invented or obsolete rationale |
 | TEST-EVIDENCE | Verification evidence exists or gaps are explicit |
 
 ## Final (`gate=final`)
@@ -42,5 +42,5 @@ Required rule IDs are listed on each review request. Reports must include a chec
 | --- | --- |
 | FINAL-INTEGRATION | Cross-task integration holds on the full requirement diff |
 | FINAL-TRACE | Delivered files, requirement context and acceptance evidence align with delivery.json and original confirmed sources |
-| FINAL-QUALITY | Overall code quality and verification are acceptable; final context/code/comment consistency was actually checked |
+| FINAL-QUALITY | Overall code quality and verification are acceptable; final Wiki/code/comment consistency was directly checked with evidence or a specific reason why comments are unnecessary |
 | FINAL-HUMAN-ITEMS | Items needing human judgment are listed, not silently closed |

@@ -44,7 +44,7 @@ Reviewer 发现遗漏标准、新测试结果或版本变化时，先补充对�
 
 ## 需求上下文与业务注释
 
-在 prd-to-code 工作流内，按 `.ai-dev/requirement-context.md` 将本需求的 `.rag-context/<具体需求名称>.md` 作为 `implementation` 材料纳入相关阶段审核，附真实来源与当前代码。task/final 增加摘要是否更新、六部分是否有依据、是否保留未决问题及业务注释是否准确的直接检查，并映射到现有 SPEC-COVERAGE/CODE-QUALITY 或 FINAL-TRACE/FINAL-QUALITY。缺摘要先补材料；不能把摘要当成确认需求或预写“最终代码核对通过”。
+在 prd-to-code 工作流内，按 `status.json.contextWiki.path` 将当前项目的 Wiki 作为 `implementation` 材料纳入 task/final 审核，并附真实来源与代码。task 请求必须要求 `SPEC-COVERAGE`、`CODE-QUALITY`，final 必须要求 `FINAL-TRACE`、`FINAL-QUALITY`；为 Wiki 和代码注释分别准备直接检查及证据映射。检查六部分、关联需求 ID、Bug 修复同步与关键业务入口/分支的中文注释；确无适合注释的代码要记录具体文件和原因。缺材料先补齐；不能把摘要当成确认需求或预写“最终代码核对通过”。
 
 ## Local dashboard observations
 

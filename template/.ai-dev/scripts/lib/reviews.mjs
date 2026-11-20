@@ -10,6 +10,7 @@ import { mkdir, open, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { decideReviewAction } from './review-loop.mjs'
+import { inspectContextWiki } from './context-wiki.mjs'
 import { buildReviewSummary, renderReviewSummaryMarkdown } from './review-summary.mjs'
 import { mutateFeature, readFeature, StoreError } from './workspace-store.mjs'
 import { readSnapshot, verifySnapshot } from './snapshots.mjs'
@@ -301,6 +302,18 @@ export async function acceptReview(featureDir, report, options = {}) {
     // Keep report on disk for audit, but do not accept as release decision.
     await persistReport(resolved, report)
     throw new StoreError('STALE_REVIEW_SNAPSHOT', 'Review snapshot is no longer fresh; report retained without acceptance')
+  }
+
+  if (report.verdict === 'pass' && DUAL_GATES.has(report.gate)) {
+    // 放行前必须有 Wiki 和代码质量的直接核查；脚本只检查证据存在，不替审核者判断语义。
+    await inspectContextWiki(status)
+    const required = report.gate === 'task' ? ['SPEC-COVERAGE', 'CODE-QUALITY'] : ['FINAL-TRACE', 'FINAL-QUALITY']
+    for (const ruleId of required) {
+      const check = report.checks.find((item) => item.ruleId === ruleId)
+      if (!request.requiredRuleIds?.includes(ruleId) || check?.result !== 'pass' || !check.evidence?.some(isNonEmptyString)) {
+        throw new StoreError('CONTEXT_REVIEW_REQUIRED', `${ruleId} requires a direct Wiki or code/comment review with evidence`)
+      }
+    }
   }
 
   const stored = await persistReport(resolved, report)

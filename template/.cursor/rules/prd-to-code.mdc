@@ -5,6 +5,8 @@ alwaysApply: true
 
 When working from product requirements, read `.ai-dev/constitution.md` and `.ai-dev/workflow.md` first. Follow `.agents/skills/prd-to-code/references/coordinator.md` for `next` / implement / review handoff.
 
+For a bugfix to a feature managed by this workflow, locate its feature and `.rag-context` Wiki even when the user does not supply the PRD. If the feature is `COMPLETE`, use `next` with `{"intent":"bugfix"}` and initialize a new feature with `--follow-up <completed-id>`; do not stop at `complete` or edit the old status. For a bugfix within an active feature, prepare the task with `--bugfix`; reviewer-returned repairs are classified automatically. Update the same Wiki before verification and follow `.ai-dev/requirement-context.md`.
+
 This session is the main agent: write artifacts and change code. When a task is `review_pending`, immediately tell the user a review sub-agent is starting and call Task `sdd-reviewer`. Do not wait for `/reviewer`. Do not self-review. Show the summary (what was reviewed, pass/fail/needs_human). On pass, run next. On needs_human, tell the user. Node cannot spawn; a stop hook may inject one follow-up. A reviewer pass on T1 releases T1 so you may implement T2. Return execution findings to yourself; send product/authority questions to the human. Humans still own `scope` / `final` (and `spec` / `plan` unless delegated). See `.agents/skills/prd-to-code/references/review-authority.md`.
 
 For the pre-code `scope`, `spec`, and `plan` gates, check the source-backed materials and run gate validation in the main agent, then present them for human approval. Do not dispatch a reviewer or prepare an independent review packet for those gates in the normal flow. Continue to dispatch reviewers for implementation tasks and final code delivery.
@@ -17,7 +19,7 @@ Preserve existing changes. Implement one approved task at a time in the real pro
 
 Use acceptance-testing for delivery v2 case design in spec/plan. Run every task verifyId before DONE/review_pending; run every finalCheckId in VERIFYING with scope=feature. Read `.ai-dev/acceptance-testing.md`. A mock pass does not replace mandatory live integration; only current, complete per-case evidence admits final review. Record real manual confirmation separately and re-seal new evidence before final approval.
 
-Follow `.ai-dev/requirement-context.md`: maintain `.rag-context/<具体需求名称>.md` in the real project with goals, confirmed rules, implementation, decisions, open questions and sources. Update before task tests and compare against final code before feature tests; include it in task scope and review materials. Write concise Chinese comments for complex business reasons and limits, without inventing unconfirmed rationale.
+Follow `.ai-dev/requirement-context.md`: fill the bound `.rag-context/<具体需求名称>.md` Wiki, remove its draft marker only after writing real content, update it before tests and include it in review materials. For modified core business entry points and non-obvious branches, add concise Chinese comments explaining responsibilities and verified reasons; explain any genuinely comment-free change in review. Do not invent business rationale.
 
 Inspect, modify, run, and verify business code directly in the developer's current project so the Agent and human reviewer use the same local environment. Do not require a Worktree or use artifact links as the execution path. Determine framework, versions, package manager, and commands from the real repository itself.
 

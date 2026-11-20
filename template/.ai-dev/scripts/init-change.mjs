@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { traceCli } from './lib/monitor-events.mjs'
+import { createContextWiki } from './lib/context-wiki.mjs'
+import { readFeature, StoreError } from './lib/workspace-store.mjs'
 
 const execFile = promisify(execFileCallback)
 
@@ -34,8 +36,8 @@ async function git(cwd, ...args) {
 }
 
 async function gitStatus(cwd) {
-  const result = await execFile('git', ['status', '--porcelain=v1', '--untracked-files=all'], { cwd })
-  return result.stdout.trimEnd()
+  const result = await execFile('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd })
+  return result.stdout
 }
 
 async function writeCodeBaseline(featureDir, projectRoot, initialChanges, baseCommit) {
@@ -87,10 +89,18 @@ function normalizeRequirementId(rawId) {
 
 function parseInitialChanges(output) {
   if (!output) return []
-  return output.split('\n').map(line => ({
-    status: line.slice(0, 2).trim(),
-    path: line.slice(3)
-  }))
+  const entries = output.split('\0').filter(Boolean)
+  const changes = []
+  for (let index = 0; index < entries.length; index++) {
+    const line = entries[index]
+    const status = line.slice(0, 2).trim()
+    changes.push({ status, path: line.slice(3) })
+    if (/[RC]/.test(status)) {
+      const previous = entries[++index]
+      if (status.includes('R') && previous) changes.push({ status: 'D', path: previous })
+    }
+  }
+  return changes
 }
 
 /**
@@ -117,11 +127,43 @@ export async function createFeatureWorkspace(rawProjectRoot, options) {
   const featureDir = path.join(aiDir, 'features', id)
   if (await exists(featureDir)) throw new Error(`Feature already exists: ${featureDir}`)
 
+  let followUpOf = null
+  let parent = null
+  if (options.wikiPath && !options.followUp) throw new StoreError('INVALID_REQUEST', '--wiki is only used with --follow-up')
+  if (options.followUp) {
+    const parentId = normalizeRequirementId(options.followUp)
+    if (parentId === id) throw new StoreError('INVALID_FOLLOW_UP', 'A feature cannot follow itself')
+    const parentDir = path.join(aiDir, 'features', parentId)
+    parent = await readFeature(parentDir)
+    if (parent.id !== parentId || parent.state !== 'COMPLETE') {
+      throw new StoreError('INVALID_FOLLOW_UP', 'The referenced feature must be completed')
+    }
+    if (!parent.project?.root || await realpath(parent.project.root) !== projectRoot) {
+      throw new StoreError('INVALID_FOLLOW_UP', 'The referenced feature belongs to another project')
+    }
+    if (options.wikiPath && parent.contextWiki?.path && options.wikiPath !== parent.contextWiki.path) {
+      throw new StoreError('INVALID_CONTEXT_WIKI', 'The completed feature is already bound to a different Wiki')
+    }
+    followUpOf = { featureId: parentId, featurePath: path.relative(projectRoot, parentDir).split(path.sep).join('/') }
+  }
+
   const [branch, baseCommit, initialStatus] = await Promise.all([
     git(projectRoot, 'branch', '--show-current'),
     git(projectRoot, 'rev-parse', 'HEAD'),
     gitStatus(projectRoot)
   ])
+
+  const contextWiki = await createContextWiki(projectRoot, parent ? {
+    title: parent.title,
+    featureId: parent.id,
+    featurePath: followUpOf.featurePath,
+    binding: parent.contextWiki || (options.wikiPath ? { path: options.wikiPath, rootFeatureId: parent.id } : null),
+    adoptExisting: true,
+  } : {
+    title: options.title.trim(),
+    featureId: id,
+    featurePath: path.relative(projectRoot, featureDir).split(path.sep).join('/'),
+  })
 
   await mkdir(path.dirname(featureDir), { recursive: true })
   await cp(templateDir, featureDir, { recursive: true })
@@ -139,6 +181,8 @@ export async function createFeatureWorkspace(rawProjectRoot, options) {
     title: options.title.trim(),
     idSource,
     externalIds: [],
+    followUpOf,
+    contextWiki,
     schemaVersion: 2,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -182,8 +226,8 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 2) {
     const flag = args[index]
     const value = args[index + 1]
-    if (!['--title', '--id', '--id-source'].includes(flag) || value === undefined) {
-      throw new Error('Usage: node .ai-dev/scripts/init-change.mjs --title <name> [--id <requirement-id>] [--id-source document|user]')
+    if (!['--title', '--id', '--id-source', '--follow-up', '--wiki'].includes(flag) || value === undefined) {
+      throw new Error('Usage: node .ai-dev/scripts/init-change.mjs --title <name> [--id <requirement-id>] [--id-source document|user] [--follow-up <completed-feature-id>] [--wiki <project-relative-path>]')
     }
     values[flag.slice(2)] = value
   }
@@ -202,7 +246,9 @@ if (invokedPath === fileURLToPath(import.meta.url)) {
     const featureDir = await createFeatureWorkspace(process.cwd(), {
       title: options.title,
       id: options.id,
-      idSource: options['id-source']
+      idSource: options['id-source'],
+      followUp: options['follow-up'],
+      wikiPath: options.wiki
     })
     trace.update({ featureDir })
     console.log(path.relative(process.cwd(), featureDir))

@@ -266,3 +266,5 @@ npx --yes github:user-name919/frontend-workflow#vX.Y.Z setup .
 开发时由主 Agent 在真实项目根目录维护 `.rag-context/<具体需求名称>.md`，保留需求目标、已确认规则、技术实现、重要决策、待确认问题和信息依据。规则/方案变化时同步，任务测试前更新，整单测试前对照最终代码；独立审核核对摘要与原文、代码是否一致。复杂业务判断和特殊边界用简短中文注释解释有依据的原因与限制。
 
 接入方式与边界见 [需求上下文规范](template/.ai-dev/requirement-context.md)，起草使用 [摘要模板](template/.ai-dev/templates/requirement-context.md)。这是现有开发和审核流程中的维护要求，不新增审批阶段。
+
+新需求会自动创建并绑定 Wiki 草稿；填写后需移除草稿标记。已完成需求的 Bug 修复使用 `init-change.mjs --title <修复名称> --follow-up <原需求ID>` 创建关联需求，继续更新原 Wiki；`COMPLETE` 本身不回退。任务和最终审核检查 Wiki、代码注释及验证证据，脚本不能替代语义审核。

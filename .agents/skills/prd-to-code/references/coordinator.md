@@ -11,8 +11,8 @@ This host Agent is the **main agent**: it writes analysis/spec/plan and it chang
 
 ## Loop (T1–T4)
 
-1. `workflow-control.mjs <feature> next`
-2. If the action is generate / implement / repair / collect evidence: **do it here**.
+1. `workflow-control.mjs <feature> next`. For a new bugfix against a `COMPLETE` feature, pass a request file containing `{"intent":"bugfix"}`; on `start_follow_up`, initialize a new feature with `--follow-up <completed-id>` and continue with its original Wiki. Do not mutate or reopen the completed feature.
+2. If the action is generate / implement / repair / collect evidence: **do it here**. For an explicitly requested bugfix in an active feature, call `prepare-task.mjs` with `--bugfix`; reviewer-returned `repairing` tasks are classified automatically.
 3. If the action is `dispatch_reviewer` for a task or final code delivery: prepare the packet, **announce** that a review sub-agent is starting, then Task/spawn `sdd-reviewer` immediately. Do not wait for the user. Node does not spawn it; a Cursor stop hook may inject one follow-up if you stop first.
 4. Persist. On task `pass`, the sub-agent has released that task; start the next one. Do not self-review.
 5. Stop on `await_human`, `blocked`, or `complete`.
@@ -26,6 +26,7 @@ For task/final verification, follow `.ai-dev/acceptance-review.md`: announce the
 | next type | Who | Persist with |
 | --- | --- | --- |
 | generate_analysis / generate_spec / generate_plan | Main agent | `workflow-control transition` |
+| start_follow_up | Main agent initializes a linked bugfix feature | `init-change.mjs --follow-up <completed-id>` |
 | dispatch_implementer / repair | Main agent + `implementer.md` + `prepare-task.mjs` | `record-task-result start` then `accept` |
 | dispatch_reviewer | Fresh sub-agent + **review-delivery** + `review-authority.md` | `record-review adapt`, then `decide`, then `accept` if the workflow report validates |
 | verify | Main agent via `run-verification.mjs` with delivery v2 scope/checkId | Current per-case records, acceptance-results.json and verification.md |

@@ -11,8 +11,8 @@ You execute **one** approved task in the real project recorded by `status.json.p
 - Run only the listed verify commands, or report why a listed command could not run.
 - Return a JSON result: `DONE` | `DONE_WITH_CONCERNS` | `NEEDS_CONTEXT` | `BLOCKED`.
 - Export concrete interfaces the next task needs (`exportedInterfaces`). Do not paste investigation notes.
-- Follow `.ai-dev/requirement-context.md`: update this requirement's declared `.rag-context/<name>.md` from confirmed decisions and actual implementation before running task verification. Preserve unanswered questions and distinguish planned from implemented behavior. If the summary is missing from task scope, return it to the coordinator for plan synchronization instead of silently expanding scope.
-- Add concise Chinese comments at complex business branches, subtle boundaries and special handling, explaining verified reasons and limits. Do not translate each line or invent product rationale; revise obsolete comments when the behavior changes.
+- Follow `.ai-dev/requirement-context.md`: fill and update the bound `.rag-context/<name>.md` Wiki from confirmed decisions and actual implementation before task verification. The task brief automatically includes it. Preserve unanswered questions and distinguish planned from implemented behavior; remove the draft marker only after the six sections contain real information. For a linked bugfix, include the new feature ID, verified cause and fix, and the Wiki path in `changedFiles`.
+- Add concise Chinese comments at changed core business entry points and non-obvious branches or boundaries, explaining responsibilities and verified reasons. If no comment is appropriate, identify the files and explain why for review. Do not translate each line or invent product rationale; revise obsolete comments when behavior changes.
 
 ## Forbidden
 

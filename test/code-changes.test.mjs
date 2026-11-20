@@ -55,7 +55,9 @@ test('records changed files, live code links, and a durable patch from the real 
     'src/preexisting.js'
   ], { now: new Date('2026-09-02T10:00:00.000Z') })
 
+  const status = JSON.parse(await readFile(path.join(fixture.featureDir, 'status.json'), 'utf8'))
   assert.deepEqual(manifest.files, [
+    { path: status.contextWiki.path, status: 'added', preExisting: false, link: `coding/${status.contextWiki.path}` },
     { path: 'src/deleted.js', status: 'deleted', preExisting: false, link: null },
     { path: 'src/modified.js', status: 'modified', preExisting: false, link: 'coding/src/modified.js' },
     { path: 'src/new.js', status: 'added', preExisting: false, link: 'coding/src/new.js' },
@@ -81,7 +83,7 @@ test('records changed files, live code links, and a durable patch from the real 
   assert.match(patch, /src\/new\.js/)
   assert.match(patch, /src\/deleted\.js/)
   assert.match(patch, /src\/preexisting\.js/)
-  assert.doesNotMatch(patch, /\.ai-dev\/features/)
+  assert.doesNotMatch(patch, /^diff --git [^\n]*\.ai-dev\/features/m)
 })
 
 test('rejects paths outside the recorded real project', async () => {
@@ -95,7 +97,7 @@ test('rejects paths outside the recorded real project', async () => {
 
 test('Chinese paths are recognized as declared and workflow artifacts stay excluded', async () => {
   const f=await makeFeature()
-  await mkdir(path.join(f.projectRoot,'.rag-context'))
+  await mkdir(path.join(f.projectRoot,'.rag-context'), { recursive: true })
   await writeFile(path.join(f.projectRoot,'.rag-context/需求 摘要.md'),'已确认的需求上下文')
   await writeFile(path.join(f.projectRoot,'.ai-dev/中文材料.md'),'工作流派生材料')
   const manifest=await recordCodeChanges(f.featureDir,['src/modified.js','src/new.js','src/deleted.js','src/preexisting.js','.rag-context/需求 摘要.md'])

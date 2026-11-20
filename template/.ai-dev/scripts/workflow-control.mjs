@@ -52,8 +52,10 @@ function parseArgs(argv) {
 }
 
 async function loadRequest(requestPath, required) {
-  if (!required) return {}
-  if (!requestPath) throw new StoreError('INVALID_REQUEST', 'This action requires --request request.json')
+  if (!requestPath) {
+    if (required) throw new StoreError('INVALID_REQUEST', 'This action requires --request request.json')
+    return {}
+  }
   try {
     return JSON.parse(await readFile(path.resolve(requestPath), 'utf8'))
   } catch (error) {
@@ -133,6 +135,7 @@ async function dispatch(featureDir, action, requestPath) {
         actor: request.actor || 'orchestrator',
         capabilities: request.capabilities,
         gates: request.gates,
+        intent: request.intent,
       })
     }
     // migrate：把 v1 / 缺版本的 status 升到 schema v2，补齐 control/policy/runtime。

@@ -36,7 +36,7 @@ node <skills-root>/prepare-review/scripts/review-contract.mjs report <sealed-pac
 
 ## 需求上下文与业务注释
 
-在 prd-to-code 工作流内，依据 `.ai-dev/requirement-context.md`，直接对照本需求摘要、确认资料和当前代码：规则/方案是否过期，计划是否被误写为已实现，未决问题是否被擅自关闭，文件/函数引用是否真实。task/final 同时检查本次复杂业务判断、边界和特殊处理的中文注释是否说明有依据的原因与限制，不按注释数量或篇幅评分。摘要中的“已核对”不是通过证据；失实回主 Agent，业务未决留给人，不由 reviewer 改写事实。
+在 prd-to-code 工作流内，依据 `.ai-dev/requirement-context.md` 直接检查绑定 Wiki、确认资料与本次代码：六部分及需求 ID 是否真实，Bug 修复是否同步原因和实现，文件/函数引用是否真实。检查变更的核心业务入口及非显然分支是否有解释职责与已核实原因的中文注释；注明实际位置，确实不需要时说明具体文件和原因。必要注释缺失、Wiki 缺失或失实应退回主 Agent 修复，不按注释数量凑数；业务未决留给人。
 
 ## Local dashboard observations
 

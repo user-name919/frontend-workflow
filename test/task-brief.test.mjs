@@ -139,10 +139,10 @@ test('task2 brief excludes task1 debug chat and includes exported interfaces', a
   assert.equal(request.attemptId, 'A1')
   assert.ok(request.projectRoot)
   assert.ok(request.beforeSnapshotId)
-  assert.deepEqual(
-    request.allowedFiles.map((file) => file.path),
-    ['src/form.js'],
-  )
+  const status = JSON.parse(await readFile(path.join(featureDir, 'status.json'), 'utf8'))
+  assert.deepEqual(request.allowedFiles.map((file) => file.path), ['src/form.js', status.contextWiki.path])
+  assert.match(brief, /Chinese comments/)
+  assert.ok(brief.includes(status.contextWiki.path))
   assert.equal(request.exportedInterfacesFromDeps[0].taskId, 'T1')
 })
 

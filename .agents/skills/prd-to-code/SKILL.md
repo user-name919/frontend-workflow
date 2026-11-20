@@ -1,6 +1,6 @@
 ---
 name: prd-to-code
-description: Convert frontend PRDs, interface documents, and repository evidence into a review-gated implementation workflow. Use when Codex must analyze a product requirement against an existing frontend repository, separate frontend work from backend or cross-repository work, generate evidence-backed scope/spec/plan/tasks, pause for human approval, implement approved tasks in the developer's real project, and record linked changed files, a durable patch, and verification without automatically committing, merging, or deploying.
+description: Convert frontend PRDs, interface documents, and repository evidence into a review-gated implementation workflow. Also use for bug fixes to features managed by this workflow, including completed features, so the original requirement Wiki and evidence are maintained. Keep frontend and external ownership separate; do not automatically commit, merge, or deploy.
 ---
 
 # PRD to Code
@@ -9,7 +9,7 @@ Find the repository root, then read `.ai-dev/workflow.md` and `.ai-dev/constitut
 
 ## Operate by state
 
-1. Locate the active feature under `.ai-dev/features/` or initialize one with `node .ai-dev/scripts/init-change.mjs --title <name> [--id <requirement-id>] [--id-source document|user]`.
+1. Locate the active feature under `.ai-dev/features/` or initialize one with `node .ai-dev/scripts/init-change.mjs --title <name> [--id <requirement-id>] [--id-source document|user]`. For a bugfix, search the project Wiki and feature records even when the user supplies no PRD. If the related feature is `COMPLETE`, pass `{"intent":"bugfix"}` in a request file to `workflow-control next`, then create a new feature using `init-change.mjs --title <fix> --follow-up <completed-id>`. Continue with the new feature and its bound original Wiki; do not stop merely because the old feature is complete or modify its old approvals. For a bugfix within an active feature, prepare the task with `--bugfix`; a `repairing` task is classified as a bugfix automatically.
 2. Read `status.json`; perform only work allowed by its current state. If `schemaVersion` is missing or `1`, run `node .ai-dev/scripts/workflow-control.mjs <feature-dir> inspect` then `migrate` before other writes. Do not invent approvals during migration.
 3. Build every claim from source documents or repository evidence. Use the evidence labels defined by the workflow.
 4. Separate frontend behavior, backend ownership, interface contracts, cross-repository work, and verification requirements.
@@ -29,7 +29,7 @@ Find the repository root, then read `.ai-dev/workflow.md` and `.ai-dev/constitut
 
 Make testing visible using `.ai-dev/acceptance-review.md`: explain the planned trigger points, announce each task/final browser run with its real environment and business scenarios, then show observed results, remaining gaps and clickable local HTML/screenshot evidence. An independent review pass is a separate conclusion from test coverage. Do not present lint-only tasks as browser-tested.
 
-Follow `.ai-dev/requirement-context.md` to maintain one `.rag-context/<具体需求名称>.md` in the real project, using `.ai-dev/templates/requirement-context.md`. Update it when rules/decisions change and before task verification; compare it with final code before feature verification. Include it in relevant task files, change records and review materials. Preserve the six requested sections and unresolved facts; the summary is a derived context aid, not a replacement authority for PRD/decisions or approval. Explain complex business conditions, subtle boundaries and special handling with short Chinese comments about verified reasons and limits; update obsolete comments and do not invent business rationale.
+Follow `.ai-dev/requirement-context.md` to maintain the bound `.rag-context/<具体需求名称>.md` Wiki in the real project. Initialization creates a marked draft; replace the instructional text with source-backed facts and actual implementation, then remove `<!-- requirement-context:draft -->` before review. Update it before verification, including the new feature ID and actual cause/fix for a linked bugfix; include it in `changedFiles`. Task briefs, change records and evidence snapshots include the bound file. Preserve all six sections and unresolved facts; Wiki is not authority for unconfirmed rules. Add concise Chinese comments at changed core business entry points and non-obvious branches or boundaries, explaining responsibilities and verified reasons. If no comment is appropriate, explain the specific files and reason in review. Update obsolete comments and do not invent rationale.
 
 Finish all source/context edits before the final candidate checks. After final approval or COMPLETE, do not edit that candidate merely to write a completion label into the summary; report the workflow state in the conversation/status instead.
 

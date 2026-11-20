@@ -3,6 +3,7 @@ import test from 'node:test'
 import path from 'node:path'
 import { nextAction } from '../template/.ai-dev/scripts/lib/orchestrator.mjs'
 import { acceptanceFixture } from './helpers/acceptance.mjs'
+import { fillContextWiki } from './helpers/context-wiki.mjs'
 import { readFeature } from '../template/.ai-dev/scripts/lib/workspace-store.mjs'
 import { captureSnapshot } from '../template/.ai-dev/scripts/lib/snapshots.mjs'
 import { acceptReview } from '../template/.ai-dev/scripts/lib/reviews.mjs'
@@ -37,9 +38,10 @@ test('task fix rounds survive starting and accepting the next attempt', async ()
   assert.equal((await readFeature(f.featureDir)).runtime.taskResults.T1.fixRound, 1)
   await prepareTask(f.featureDir, 'T1', { attemptId: 'A2' })
   await startTask(f.featureDir, { taskId: 'T1', attemptId: 'A2', hostRunId: 'fixture-author', expectedVersion: (await readFeature(f.featureDir)).control.version })
+  await fillContextWiki(f.featureDir, '修复已确认行为')
   const runs = []
   for (const checkId of ['browser', 'lint']) runs.push(await runVerification(f.featureDir, { scope: 'task', taskId: 'T1', attemptId: 'A2', checkId }))
-  await acceptTaskResult(f.featureDir, { taskId: 'T1', attemptId: 'A2', hostRunId: 'fixture-author', status: 'DONE', summary: 'fixture repair', changedFiles: ['app.js'], verificationIds: runs.map((run) => run.id), concerns: [] }, { expectedVersion: (await readFeature(f.featureDir)).control.version })
+  await acceptTaskResult(f.featureDir, { taskId: 'T1', attemptId: 'A2', hostRunId: 'fixture-author', status: 'DONE', summary: 'fixture repair', changedFiles: ['app.js', (await readFeature(f.featureDir)).contextWiki.path], verificationIds: runs.map((run) => run.id), concerns: [] }, { expectedVersion: (await readFeature(f.featureDir)).control.version })
   assert.equal((await readFeature(f.featureDir)).runtime.taskResults.T1.fixRound, 1)
   await failReview(f, 'task', 2)
   assert.equal((await readFeature(f.featureDir)).runtime.taskResults.T1.fixRound, 2)

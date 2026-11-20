@@ -1,4 +1,5 @@
 import { mkdtemp, cp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { fillContextWiki } from './context-wiki.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import { execFileSync } from 'node:child_process'
@@ -68,6 +69,7 @@ export async function acceptanceFixture() {
   for (const [name, contents] of Object.entries({ 'app.js': 'export const result = true\n', 'prd.md': 'Show response; errors permit retry.', 'contract.json': '{"name":"string"}', 'fixture.json': '{"name":"Ada"}', 'tests/cases.spec.mjs': '// synthetic reporter fixture; not a browser test\n' })) await writeFile(path.join(root, name), contents)
   for (const args of [['init', '-b', 'main'], ['config', 'user.name', 'Test'], ['config', 'user.email', 'test@example.com'], ['add', '.'], ['commit', '-m', 'fixture']]) execFileSync('git', args, { cwd: root, stdio: 'ignore' })
   const featureDir = await createFeatureWorkspace(root, { id: 'REQ-ACCEPTANCE', idSource: 'user', title: 'Acceptance protocol' })
+  await fillContextWiki(featureDir)
   const intake = { schemaVersion: 1, sources: [{ id: 'S1', kind: 'prd', locator: 'prd.md', version: '1', availability: 'available', contentHash: null }], evidence: [{ id: 'E1', claim: 'Show response', label: 'CONFIRMED', sourceId: 'S1', location: 'line 1' }], requirements: [{ id: 'FR-1', statement: 'Show response', evidenceIds: ['E1'], ownership: 'FRONTEND_BEHAVIOR', disposition: 'included' }], questions: [] }
   const report = playwrightReport(root)
   // This process only exercises report ingestion. Browser semantics are tested by eval/acceptance.

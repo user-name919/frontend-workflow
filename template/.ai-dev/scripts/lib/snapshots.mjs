@@ -199,6 +199,12 @@ export async function captureSnapshot(featureDir, options = {}) {
     freshness: item.freshness || 'live',
   }))
 
+  // 即使 Wiki 被 Git 忽略，也要让任务、验收和终审证据绑定它的当前内容。
+  if (['task', 'verification', 'final'].includes(gate) && status.contextWiki?.path &&
+      !inputs.some((input) => input.space === 'project' && input.path === status.contextWiki.path)) {
+    inputs.push({ space: 'project', path: status.contextWiki.path, freshness: 'live' })
+  }
+
   const captured = []
   for (const input of inputs) {
     const resolvedInput = await resolveInputPath(resolved, projectRoot, input)

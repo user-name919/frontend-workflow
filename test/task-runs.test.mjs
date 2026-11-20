@@ -11,13 +11,16 @@ import { promisify } from 'node:util'
 
 import { createFeatureWorkspace } from '../template/.ai-dev/scripts/init-change.mjs'
 import { prepareTask } from '../template/.ai-dev/scripts/prepare-task.mjs'
+import { recordCodeChanges } from '../template/.ai-dev/scripts/record-code-changes.mjs'
+import { inspectContextWiki } from '../template/.ai-dev/scripts/lib/context-wiki.mjs'
 import {
   acceptTaskResult,
   inspectInterruptedTask,
   recoverReservation,
   startTask,
 } from '../template/.ai-dev/scripts/lib/task-runs.mjs'
-import { readFeature } from '../template/.ai-dev/scripts/lib/workspace-store.mjs'
+import { mutateFeature, readFeature } from '../template/.ai-dev/scripts/lib/workspace-store.mjs'
+import { fillContextWiki } from './helpers/context-wiki.mjs'
 
 const execFile = promisify(execFileCallback)
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -189,6 +192,60 @@ test('business-conflict concerns escalate; extra files do not block accept', asy
   )
   assert.equal(conflict.runStatus, 'blocked')
   assert.equal(conflict.reasonCode, 'BUSINESS_CONFLICT')
+})
+
+test('bugfix after COMPLETE must update the original Wiki before fresh verification', async () => {
+  const { projectRoot, featureDir: parentDir } = await makeFeature('REQ-ORIGINAL')
+  const { wikiPath, text } = await fillContextWiki(parentDir)
+  await prepareTask(parentDir, 'T1', { attemptId: 'A1' })
+  let parent = await readFeature(parentDir)
+  await mutateFeature(parentDir, { expectedVersion: parent.control.version, event: { type: 'test.complete', actor: 'test' } }, (draft) => { draft.state = 'COMPLETE' })
+  const parentBefore = await readFeature(parentDir)
+  await assert.rejects(prepareTask(parentDir, 'T1'), { code: 'COMPLETE_IS_HISTORY' })
+  await assert.rejects(startTask(parentDir, { taskId: 'T1', attemptId: 'A1', hostRunId: 'HOST-OLD', expectedVersion: parentBefore.control.version }), { code: 'COMPLETE_IS_HISTORY' })
+  await assert.rejects(recordCodeChanges(parentDir, ['src/retry.js']), { code: 'COMPLETE_IS_HISTORY' })
+  const featureDir = await createFeatureWorkspace(projectRoot, { id: 'REQ-FIX', title: '修复重试', followUp: 'REQ-ORIGINAL' })
+  await writeFile(path.join(featureDir, 'artifacts/analysis/intake.json'), `${JSON.stringify(intake(), null, 2)}\n`)
+  await writeFile(path.join(featureDir, 'artifacts/design/delivery.json'), `${JSON.stringify(inspectionDelivery(delivery()), null, 2)}\n`)
+  await writeFile(wikiPath, `${text.replaceAll('REQ-ORIGINAL', 'REQ-FIX')}\nREQ-FIX：待修复。\n`)
+  const followUpStatus = await readFeature(featureDir)
+  await assert.rejects(inspectContextWiki(followUpStatus), { code: 'CONTEXT_WIKI_UNLINKED' })
+  await writeFile(wikiPath, `${text}\nREQ-FIX：待修复。\n`)
+  const prepared = await prepareTask(featureDir, 'T1', { attemptId: 'A1' })
+  const request = JSON.parse(await readFile(path.join(featureDir, prepared.requestPath), 'utf8'))
+  const wiki = parentBefore.contextWiki.path
+  assert.ok(request.allowedFiles.some((file) => file.path === wiki))
+
+  let status = await readFeature(featureDir)
+  await startTask(featureDir, { taskId: 'T1', attemptId: 'A1', hostRunId: 'HOST-1', expectedVersion: status.control.version })
+  await writeFile(path.join(projectRoot, 'src/retry.js'), '// 失败后由用户触发重试，避免重复请求。\nexport function retry() {}\n')
+  status = await readFeature(featureDir)
+  await assert.rejects(acceptTaskResult(featureDir, doneReport(), { expectedVersion: status.control.version }), { code: 'CONTEXT_WIKI_NOT_UPDATED' })
+  await assert.rejects(acceptTaskResult(featureDir, doneReport({ changedFiles: [] }), { expectedVersion: status.control.version }), { code: 'CONTEXT_WIKI_NOT_UPDATED' })
+
+  await writeFile(wikiPath, `${text}\nREQ-FIX：修复重试，避免重复请求。\n`)
+  await assert.rejects(acceptTaskResult(featureDir, doneReport(), { expectedVersion: status.control.version }), { code: 'CONTEXT_WIKI_NOT_RECORDED' })
+  const verified = await runVerification(featureDir, { scope: 'task', taskId: 'T1', attemptId: 'A1', checkId: 'T1-CHECK-0' })
+  const report = doneReport({ changedFiles: ['src/retry.js', wiki], verificationIds: [verified.id] })
+  status = await readFeature(featureDir)
+  const accepted = await acceptTaskResult(featureDir, report, { expectedVersion: status.control.version })
+  assert.equal(accepted.runStatus, 'review_pending')
+  assert.deepEqual(await readFeature(parentDir), parentBefore)
+})
+
+test('a bugfix on an active feature also requires its Wiki update', async () => {
+  const { projectRoot, featureDir } = await makeFeature('REQ-ACTIVE')
+  await fillContextWiki(featureDir)
+  const script = path.join(repositoryRoot, 'template/.ai-dev/scripts/prepare-task.mjs')
+  const { stdout } = await execFile('node', [script, featureDir, 'T1', '--bugfix'], { cwd: projectRoot })
+  const prepared = JSON.parse(stdout)
+  const request = JSON.parse(await readFile(path.join(featureDir, prepared.requestPath), 'utf8'))
+  assert.equal(request.changeKind, 'bugfix')
+  let status = await readFeature(featureDir)
+  await startTask(featureDir, { taskId: 'T1', attemptId: 'A1', hostRunId: 'HOST-1', expectedVersion: status.control.version })
+  await writeFile(path.join(projectRoot, 'src/retry.js'), '// 防止重复重试。\nexport function retry() {}\n')
+  status = await readFeature(featureDir)
+  await assert.rejects(acceptTaskResult(featureDir, doneReport(), { expectedVersion: status.control.version }), { code: 'CONTEXT_WIKI_NOT_UPDATED' })
 })
 
 test('inspect does not replay commands; recover requires worker stopped confirmation', async () => {
