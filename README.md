@@ -32,6 +32,27 @@ npx --yes github:user-name919/frontend-workflow setup .
 
 安装器不会修改已有 `AGENTS.md`、Codex 配置或 Cursor Settings。目标文件存在且内容不同时，命令会在写入前停止。
 
+### 宙斯 Bug 截图
+
+使用取图功能的同事需要 Node.js 20 或更高版本、已安装的 Google Chrome，以及宙斯附件的访问权限。正常执行上面的 `install` 或 `setup` 时，安装器会自动准备一份共享驱动（约 13 MB）。这两个命令都可以独立准备驱动。每个业务项目只增加脚本，首次取图时才创建专用的 Chrome 用户目录。原有工作流仍支持 Node.js 18。
+
+拿到奥丁返回的 Bug 列表后，先按需求和负责人筛出一条，把包含 `id` 和 `steps` 的原始对象存成 `bug.json`。在已配置工作流的项目根目录执行，例如：
+
+```bash
+node .ai-dev/scripts/zeus-images.mjs fetch .ai-dev/features/REQ-123 bug.json
+```
+
+- 返回 `ready` 时，工作流可以读取 `images[].file` 指向的本地图片。重复收到同一 Bug 时复用已下载的附件。当前支持宙斯上传目录下的 PNG 和 JPEG，文件后缀按实际内容确定。
+- 首次需要登录或会话过期时返回 `login_required`（退出码 2）。按第一次提示运行下面的 `login`，在弹出的专用 Chrome 窗口完成公司登录。脚本会验证原图可读，并继续该需求的待取附件。其他需求可以在下次轮询时重试，或执行 `resume`。登录有效期和是否允许跨浏览器重启保留由公司登录系统控制。
+- 取图失败或遇到不支持的图片返回 `incomplete`（退出码 1）。检查错误后可用 `resume` 重试待取附件，再对原 Bug 执行 `fetch` 确认所有截图齐全。自动轮询程序只在 `notify: true` 时提醒一次，只有 `ready` 才把本条 Bug 的截图交给修复步骤。
+
+```bash
+node .ai-dev/scripts/zeus-images.mjs login .ai-dev/features/REQ-123
+node .ai-dev/scripts/zeus-images.mjs resume .ai-dev/features/REQ-123
+```
+
+截图保存在需求的 `artifacts/zeus-images/`；专用浏览器会话保存在当前用户的 `~/.frontend-work-flow/zeus/chrome-profile/`。轮询程序负责选择 Bug 并调用 `fetch`。安装工作流本身不会启动后台轮询。
+
 ## 开始一个需求
 
 把 PRD、接口文档或 PDF 发给 AI。可以显式调用：

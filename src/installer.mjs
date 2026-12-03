@@ -10,6 +10,7 @@ import { access, copyFile, lstat, mkdir, readdir, readFile } from 'node:fs/promi
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { prepareZeusRuntime } from './zeus-runtime.mjs'
 
 /**
  * 目标已是非普通文件，或内容与源不同且未加 --force 时抛出。
@@ -199,6 +200,7 @@ export async function runCli(argv, options = {}) {
     stdout(`packaged skills: ${skills.count} ${skills.issues.length ? 'INVALID' : 'OK'}`)
     for (const issue of skills.issues) stdout(`- ${issue}`)
     stdout(`project template assets: ${projectOk ? 'OK' : 'MISSING'}`)
+    stdout('宙斯取图驱动：' + await prepareZeusRuntime({ packageRoot, homeDir, inspect: true }))
     return { ok: !skills.issues.length && projectOk, copied: [], skipped: [], backups: [] }
   }
 
@@ -239,5 +241,11 @@ export async function runCli(argv, options = {}) {
   )
   const result = await applyPlan(plan, { force, backupRoot })
   stdout(`Copied ${result.copied.length}, skipped ${result.skipped.length}, backed up ${result.backups.length}.`)
+  try {
+    result.zeusRuntime = await prepareZeusRuntime({ packageRoot, homeDir })
+  } catch (error) {
+    result.zeusRuntime = '安装失败：' + error.message
+  }
+  stdout('宙斯取图驱动：' + result.zeusRuntime)
   return result
 }

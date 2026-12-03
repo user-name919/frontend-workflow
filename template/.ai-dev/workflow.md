@@ -109,6 +109,8 @@ node .ai-dev/scripts/run-verification.mjs <feature-dir> --request verify.json
 
 中断恢复：先 `record-task-result inspect`，确认主 Agent 的写入已停后再 `workflow-control recover`（`confirmWorkerStopped: true`）。没有项目级写入锁。
 
+收到奥丁返回的宙斯 Bug 时，将筛选出的单条原始对象（含 `id`、`steps`）交给 `node .ai-dev/scripts/zeus-images.mjs fetch <feature-dir> <bug.json>`。返回 `ready` 后，用原始文字和 `images[].file` 复现问题。若返回 `login_required`，仅在 `notify` 为真时提醒开发者执行 `node .ai-dev/scripts/zeus-images.mjs login <feature-dir>`。成功补登后重新取该 Bug，以核对所有截图。`incomplete` 表示有附件仍需核实。
+
 ## 产物一致性
 
 初始化需求时自动创建并绑定 `.rag-context/<具体需求名称>.md` 草稿，主 Agent 按 [需求上下文与业务注释](requirement-context.md) 填写六部分并移除草稿标记。分析/规则确认、方案变化、任务完成时同步；Bug 修复复用并更新原 Wiki。任务简报和最终变更清单自动包含该文档；验证和审核快照绑定它的当前内容。整单审核前检查文档结构、需求 ID 和代码注释；语义仍须独立审核，不能以摘要代替来源或批准。
