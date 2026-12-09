@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile as execFileCallback } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -133,6 +133,9 @@ test('a new bug is fixed in the worktree, committed, and not reprocessed on the 
   const log = (await execFile('git', ['log', '--format=%H', 'autofix/main'], { cwd: repo })).stdout
   assert.match(log, new RegExp(entry.commit))
   assert.equal(JSON.parse(await readFile(path.join(bugDir(home, 255625), 'bug.json'), 'utf8')).id, 255625)
+  const context = JSON.parse(await readFile(path.join(bugDir(home, 255625), 'context.json'), 'utf8'))
+  assert.deepEqual(context.images, { status: 'ready', files: [], loginCommand: null })
+  await access(path.join(home, 'runtime', 'zeus', 'lib', 'zeus-browser.mjs'))
 
   assert.equal((await tick(home, { ...quiet, fetch })).state, 'idle')
   assert.deepEqual(await calls(home), ['fix:BUG-255625'])

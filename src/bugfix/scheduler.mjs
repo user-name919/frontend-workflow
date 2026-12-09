@@ -46,7 +46,16 @@ function plistPath() {
 export async function installRuntime(home) {
   const runtime = paths(home).runtime
   await rm(runtime, { recursive: true, force: true })
-  await cp(path.dirname(fileURLToPath(import.meta.url)), runtime, { recursive: true })
+  const source = path.dirname(fileURLToPath(import.meta.url))
+  await cp(source, runtime, { recursive: true })
+  // Bug screenshots live behind the Zeus login; reuse the workflow's existing fetcher.
+  const scripts = path.resolve(source, '../../template/.ai-dev/scripts')
+  await mkdir(path.join(runtime, 'zeus', 'lib'), { recursive: true })
+  for (const file of ['zeus-images.mjs', path.join('lib', 'zeus-browser.mjs')]) {
+    await cp(path.join(scripts, file), path.join(runtime, 'zeus', file)).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+    })
+  }
   return runtime
 }
 

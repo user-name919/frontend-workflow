@@ -51,7 +51,7 @@ node .ai-dev/scripts/zeus-images.mjs login .ai-dev/features/REQ-123
 node .ai-dev/scripts/zeus-images.mjs resume .ai-dev/features/REQ-123
 ```
 
-截图保存在需求的 `artifacts/zeus-images/`；专用浏览器会话保存在当前用户的 `~/.frontend-work-flow/zeus/chrome-profile/`。轮询程序负责选择 Bug 并调用 `fetch`。安装工作流本身不会启动后台轮询。
+截图保存在需求的 `artifacts/zeus-images/`；专用浏览器会话保存在当前用户的 `~/.frontend-work-flow/zeus/chrome-profile/`。轮询程序负责选择 Bug 并调用 `fetch`。安装工作流本身不会启动后台轮询。后台轮询由下文的「Bug 自动修复」提供：它在处理每个 bug 前自动调用取图，截图保存在 `~/.frontend-work-flow/bugs/BUG-<id>/artifacts/zeus-images/`。
 
 ## 开始一个需求
 

@@ -1,5 +1,6 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bugDir, paths, readJson, writeJson } from './config.mjs'
 import { commandFor, isAvailable, runAgent } from './agents.mjs'
 import { updateLedger } from './ledger.mjs'
@@ -35,6 +36,27 @@ export async function saveVerifyNotes(home, repoName, bugId, learned, now = new 
   return true
 }
 
+// Downloads the screenshots embedded in the bug's steps so the agent can look at them.
+async function fetchBugImages(directory) {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const scripts = [path.join(here, 'zeus', 'zeus-images.mjs'), path.join(here, '../../template/.ai-dev/scripts/zeus-images.mjs')]
+  for (const script of scripts) {
+    if (!await access(script).then(() => true, () => false)) continue
+    try {
+      const { zeusImages } = await import(pathToFileURL(script).href)
+      const report = await zeusImages({ command: 'fetch', feature: directory, bug: await readJson(path.join(directory, 'bug.json')) })
+      return {
+        status: report.status,
+        files: report.images.map(image => image.file),
+        loginCommand: report.status === 'login_required' ? `node ${script} login ${directory}` : null
+      }
+    } catch (error) {
+      return { status: 'incomplete', files: [], error: error.message.split('\n')[0] }
+    }
+  }
+  return { status: 'unavailable', files: [] }
+}
+
 async function writeContext(home, config, entry, mode) {
   const directory = bugDir(home, entry.id)
   const locations = paths(home)
@@ -49,6 +71,7 @@ async function writeContext(home, config, entry, mode) {
     ledgerEntry: entry,
     workCode: config.workCode,
     notifyTo: config.notifyTo,
+    images: mode === 'fix' ? await fetchBugImages(directory) : null,
     candidates,
     verifyNotes,
     repoWiki: Object.fromEntries(candidates.map(repo => [repo.name, repoWikiFile(home, repo.name)])),

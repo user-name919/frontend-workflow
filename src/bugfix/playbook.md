@@ -20,6 +20,8 @@
 - 确定仓库后执行 `context.json.prepareWorktree`（把 `<repo-name>` 换成仓库名），拿到 worktree 路径。之后所有改动只在这个 worktree 里做。
 - `round > 1` 说明这个 bug 被打回或补充了信息：先读 `notesFile` 和上一份 `reportFile`，不要重复上一轮的结论。
 
+- `context.json.images` 是 bug 单里的截图：`files` 是已下载到本地的图片，先看图再分析。`status` 为 `login_required` 时说明宙斯登录已过期、截图没取到：照常处理，并在报告的「下一步」里写上 `loginCommand`，请负责人执行一次以恢复取图。
+
 ### 2. 复现并找到根因
 
 目标是拿到当前条件下最强的证据，路径自己决定：
