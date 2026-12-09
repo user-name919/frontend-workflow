@@ -161,6 +161,7 @@ Commands:
   frontend-work-flow install            Install all shared Codex/Cursor skills
   frontend-work-flow setup [project]    Add workflow assets to a frontend project
   frontend-work-flow doctor             Check runtime and packaged assets
+  frontend-work-flow bugfix <command>   Local bug auto-fix loop (run "bugfix help")
   frontend-work-flow help               Show this help
 
 Options:
@@ -182,6 +183,11 @@ export async function runCli(argv, options = {}) {
   const homeDir = options.homeDir || os.homedir()
   const stdout = options.stdout || console.log
   const now = options.now || (() => new Date())
+  if (argv[0] === 'bugfix') {
+    const { runBugfixCli } = await import('./bugfix/cli.mjs')
+    await runBugfixCli(argv.slice(1), { stdout, home: options.bugfixHome })
+    return { copied: [], skipped: [], backups: [] }
+  }
   const { command, target, force } = parseArgs(argv)
 
   // help：只打印用法，不访问磁盘、不改任何目标。
@@ -247,5 +253,8 @@ export async function runCli(argv, options = {}) {
     result.zeusRuntime = '安装失败：' + error.message
   }
   stdout('宙斯取图驱动：' + result.zeusRuntime)
+  const { CONFIG_HINT, loadConfig, resolveHome } = await import('./bugfix/config.mjs')
+  const bugfixHome = options.bugfixHome || (options.homeDir ? path.join(options.homeDir, '.frontend-work-flow') : resolveHome())
+  if (!(await loadConfig(bugfixHome)).workCode) stdout(`\n${CONFIG_HINT}`)
   return result
 }

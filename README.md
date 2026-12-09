@@ -173,6 +173,50 @@ AI 不会替人批准审核点，也不会自动 commit、push、创建 PR、mer
 
 开发前的范围、技术方案和实施计划由主 Agent 检查后交人工确认，不自动派审核子 Agent；开发任务完成后和最终代码验收时保留独立审核。
 
+## Bug 自动修复（后链路）
+
+需求上线测试后，本地定时轮询 bug 平台，查到分配给自己的新 bug 就逐个自动分析、修复、本地提交，并通过知音楼通知本人。人只需要验证并关单。
+
+首次配置（`setup` 结束时也会提示）：
+
+```bash
+npx --yes github:user-name919/frontend-workflow bugfix config --work-code <你的工号>
+# 在每个相关仓库里登记它属于哪个产品（一个产品可以登记多个仓库），--base 是部署到测试环境的分支
+npx --yes github:user-name919/frontend-workflow bugfix add-repo --product <productId> --base <分支> --modules "考点地图、错题本"
+npx --yes github:user-name919/frontend-workflow bugfix start
+```
+
+工号同时用于 bug 查询接口入参和通知目标。`start` 在 macOS 登记 launchd 任务，在 Windows 登记任务计划，默认每 5 分钟一次；`stop` 取消。
+
+每轮轮询的过程：
+
+1. 脚本拉取 bug 列表并与本地台账去重。没有新 bug 时直接结束，不启动 AI，不消耗 token。
+2. 有新 bug 时按顺序一次处理一个，每个 bug 一个独立的无头 Agent 会话（按 `agents` 优先级选择 `codex`、`cursor-agent`、`claude`，前一个不可用或失败时自动换下一个）。
+3. Agent 判断 bug 属于哪个仓库和模块，在专用 worktree（`~/.frontend-work-flow/worktrees/<仓库>`，分支 `autofix/<基准分支>`）里复现、修复、验证并提交，不动你的工作目录。
+4. 结果通过知音楼发给你：已修复（原因、改法、修复前后表现、验证级别、commit）、证据不足、或非前端问题。三种结果都会进台账，不会重复处理。
+5. bug 单被更新（补充信息或打回）时重新处理，最多 2 轮，之后转人工。
+
+常用命令：
+
+```bash
+frontend-work-flow bugfix status          # 定时任务状态和 bug 台账
+frontend-work-flow bugfix run-once        # 立即处理一轮
+frontend-work-flow bugfix open <bug-id>   # 打开该 bug 的报告和 worktree
+frontend-work-flow bugfix use cursor      # 调整默认 Agent
+frontend-work-flow bugfix wiki            # 生成并打开修复记录文档
+```
+
+修复记录文档在 `~/.frontend-work-flow/wiki/`，每处理完一个 bug 自动更新：
+
+- `index.md`：全部 bug 的结果、结论、验证证据级别、提交和报告链接，以及各结果的数量。
+- `<仓库>.md`：该仓库的启动命令、端口、登录方式、模块页面地址，和处理过的 bug。
+
+AI 处理 bug 前会读对应仓库的页面。页面里「人工备注」以下的内容由人维护，重新生成时保留，可以用来纠正 AI 记错的信息。
+
+修复提交和主仓库共用同一个 Git 仓库，可以直接在主目录 `git show <commit>` 查看、`git cherry-pick <commit>` 取用。想让 AI 继续处理某个 bug，在 Codex 或 Cursor 里说"继续处理 BUG-<id>"即可，上下文保存在 `~/.frontend-work-flow/bugs/BUG-<id>/`，与使用哪个工具无关。
+
+自动修复不会 push、merge 或修改 bug 单状态。Agent 以免确认方式运行，行为规则见 `src/bugfix/playbook.md`。
+
 ## 常用命令
 
 检查安装包和其中全部 Skills：

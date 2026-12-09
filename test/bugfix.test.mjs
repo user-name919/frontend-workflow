@@ -1,0 +1,251 @@
+import assert from 'node:assert/strict'
+import { execFile as execFileCallback } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { promisify } from 'node:util'
+import { runBugfixCli } from '../src/bugfix/cli.mjs'
+import { bugDir, loadConfig, updateConfig } from '../src/bugfix/config.mjs'
+import { fetchActiveBugs } from '../src/bugfix/fetch.mjs'
+import { loadLedger, mergeFetched } from '../src/bugfix/ledger.mjs'
+import { tick } from '../src/bugfix/poll.mjs'
+import { buildPlist, buildSchtasksArgs, installRuntime } from '../src/bugfix/scheduler.mjs'
+
+const execFile = promisify(execFileCallback)
+const bug = (id, extra = {}) => ({ id, productId: 129, title: `【模块】bug ${id}`, steps: '<p>步骤</p>', status: 'active', assigneeWorkCode: '409607', updatedAt: '2026-11-30 14:37:49', ...extra })
+const respond = (items, nextAfterId = null) => ({ ok: true, json: async () => ({ code: 200, message: '成功', data: { items, nextAfterId } }) })
+
+async function makeHome() {
+  return realpath(await mkdtemp(path.join(os.tmpdir(), 'bugfix-home-')))
+}
+
+async function makeRepo() {
+  const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bugfix-repo-')))
+  const git = (...args) => execFile('git', args, { cwd: repo })
+  await git('init', '-b', 'main')
+  await git('config', 'user.email', 'test@example.com')
+  await git('config', 'user.name', 'Test')
+  await writeFile(path.join(repo, 'app.js'), 'export const broken = true\n')
+  await git('add', '.')
+  await git('commit', '-m', 'init')
+  return repo
+}
+
+// Stand-in for codex/cursor/claude: reads the context the runner wrote and behaves per FAKE_MODE.
+const FAKE_AGENT = `
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+const directory = process.argv[2].match(/BUG 目录：(.+?)，模式/)[1]
+const context = JSON.parse(readFileSync(path.join(directory, 'context.json'), 'utf8'))
+appendFileSync(path.join(path.dirname(directory), 'calls.log'), context.mode + ':' + path.basename(directory) + '\\n')
+if (context.mode === 'notify') {
+  writeFileSync(context.notifyFile, JSON.stringify({ notified: true }))
+} else if (process.env.FAKE_MODE === 'backend') {
+  writeFileSync(context.reportFile, '非前端问题')
+  writeFileSync(context.resultFile, JSON.stringify({ outcome: 'NOT_FRONTEND', repo: null, notified: true }))
+} else if (process.env.FAKE_MODE !== 'silent') {
+  const repo = context.candidates[0]
+  const command = context.prepareWorktree.replace('<repo-name>', repo.name).split(' ')
+  const worktree = JSON.parse(execFileSync(command[0], command.slice(1), { encoding: 'utf8' })).path
+  writeFileSync(path.join(worktree, 'app.js'), 'export const broken = false // ' + path.basename(directory) + '\\n')
+  execFileSync('git', ['commit', '-am', 'fix(bug): repair'], { cwd: worktree })
+  const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree, encoding: 'utf8' }).trim()
+  writeFileSync(context.reportFile, '已修复')
+  writeFileSync(context.resultFile, JSON.stringify({ outcome: 'FIXED', repo: repo.name, commit, evidenceLevel: 1, notified: process.env.FAKE_MODE !== 'unnotified', verify: { startCommand: 'npm run dev', port: 5174, pages: { [path.basename(directory)]: '/page' }, tips: ['代理指向测试环境'] } }))
+}
+`
+
+async function configure(home, repo) {
+  const agent = path.join(home, 'fake-agent.mjs')
+  await writeFile(agent, FAKE_AGENT)
+  await installRuntime(home)
+  await updateConfig(home, user => {
+    Object.assign(user, {
+      workCode: '409607',
+      agents: ['missing', 'fake'],
+      agentCommands: { missing: ['definitely-not-installed-cli', '{prompt}'], fake: [process.execPath, agent, '{prompt}'] },
+      products: repo ? { 129: [{ name: 'app', path: repo, baseBranch: 'main', modules: '' }] } : {}
+    })
+  })
+}
+
+const calls = async home => (await readFile(path.join(home, 'bugs', 'calls.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean)
+const quiet = { log: () => {} }
+
+test('fetch follows nextAfterId, deduplicates, and rejects non-200 payloads', async () => {
+  const config = { ...(await loadConfig(await makeHome())), workCode: '409607' }
+  const urls = []
+  const pages = [respond([bug(1), bug(2)], 2), respond([bug(2), bug(3), { id: null, title: 'x' }])]
+  const items = await fetchActiveBugs(config, async url => { urls.push(String(url)); return pages.shift() })
+  assert.deepEqual(items.map(item => item.id), [1, 2, 3])
+  assert.match(urls[0], /assigneeWorkCode=409607&status=active&pageSize=50$/)
+  assert.match(urls[1], /afterId=2$/)
+
+  await assert.rejects(fetchActiveBugs(config, async () => ({ ok: true, json: async () => ({ code: 500, message: 'boom' }) })), /code 500/)
+})
+
+test('ledger merge queues new bugs once and reopens updated ones up to the round limit', () => {
+  const ledger = { bugs: {} }
+  assert.deepEqual(mergeFetched(ledger, [bug(1)]).added, [1])
+  assert.deepEqual(mergeFetched(ledger, [bug(1)]), { added: [], requeued: [], escalated: [] })
+
+  Object.assign(ledger.bugs[1], { status: 'NEEDS_INFO', rounds: 1 })
+  assert.deepEqual(mergeFetched(ledger, [bug(1)]).requeued, [])
+  assert.deepEqual(mergeFetched(ledger, [bug(1, { updatedAt: '2026-12-01 10:00:00' })]).requeued, [1])
+
+  Object.assign(ledger.bugs[1], { status: 'FIXED', rounds: 2 })
+  assert.deepEqual(mergeFetched(ledger, [bug(1, { updatedAt: '2026-12-02 10:00:00' })]).escalated, [1])
+  assert.equal(ledger.bugs[1].status, 'MANUAL')
+})
+
+test('tick without a work code asks for configuration and never calls the API', async () => {
+  const lines = []
+  const result = await tick(await makeHome(), { log: line => lines.push(line), fetch: async () => assert.fail('must not fetch') })
+  assert.equal(result.state, 'unconfigured')
+  assert.match(lines.join('\n'), /bugfix config --work-code/)
+})
+
+test('an empty bug list is idle and starts no agent', async () => {
+  const home = await makeHome()
+  await configure(home, await makeRepo())
+  assert.equal((await tick(home, { ...quiet, fetch: async () => respond([]) })).state, 'idle')
+  assert.deepEqual(await calls(home), [])
+})
+
+test('a new bug is fixed in the worktree, committed, and not reprocessed on the next poll', async () => {
+  const home = await makeHome()
+  const repo = await makeRepo()
+  await configure(home, repo)
+  const fetch = async () => respond([bug(255625)])
+
+  const first = await tick(home, { ...quiet, fetch })
+  assert.deepEqual(first.processed, [255625])
+  const entry = (await loadLedger(home)).bugs[255625]
+  assert.equal(entry.status, 'FIXED')
+  assert.equal(entry.agent, 'fake')
+  assert.equal(entry.notified, true)
+
+  // The developer's checkout is untouched; the fix lives on the autofix branch.
+  assert.equal(await readFile(path.join(repo, 'app.js'), 'utf8'), 'export const broken = true\n')
+  assert.equal((await execFile('git', ['status', '--porcelain'], { cwd: repo })).stdout, '')
+  const log = (await execFile('git', ['log', '--format=%H', 'autofix/main'], { cwd: repo })).stdout
+  assert.match(log, new RegExp(entry.commit))
+  assert.equal(JSON.parse(await readFile(path.join(bugDir(home, 255625), 'bug.json'), 'utf8')).id, 255625)
+
+  assert.equal((await tick(home, { ...quiet, fetch })).state, 'idle')
+  assert.deepEqual(await calls(home), ['fix:BUG-255625'])
+})
+
+test('bugs are handled one at a time in id order and a missed notification is resent by a notify session', async () => {
+  const home = await makeHome()
+  await configure(home, await makeRepo())
+  process.env.FAKE_MODE = 'unnotified'
+  try {
+    await tick(home, { ...quiet, fetch: async () => respond([bug(9), bug(7)]) })
+  } finally {
+    delete process.env.FAKE_MODE
+  }
+  assert.deepEqual(await calls(home), ['fix:BUG-7', 'fix:BUG-9', 'notify:BUG-7', 'notify:BUG-9'])
+  const { bugs } = await loadLedger(home)
+  assert.equal(bugs[7].notified, true)
+  assert.equal(bugs[9].status, 'FIXED')
+  assert.notEqual(bugs[7].commit, bugs[9].commit)
+
+  // What bug 7 learned about running the repository is handed to bug 9 by the script.
+  assert.equal(bugs[7].notesSaved, true)
+  const context = JSON.parse(await readFile(path.join(bugDir(home, 9), 'context.json'), 'utf8'))
+  assert.equal(context.verifyNotes.app.port, 5174)
+  const notes = JSON.parse(await readFile(path.join(home, 'repos', 'app', 'verify-notes.json'), 'utf8'))
+  assert.deepEqual(Object.keys(notes.pages), ['BUG-7', 'BUG-9'])
+  assert.deepEqual(notes.tips, ['代理指向测试环境'])
+
+  // The wiki shows the same knowledge to humans and keeps what they write below the marker.
+  const page = path.join(home, 'wiki', 'app.md')
+  assert.equal(context.repoWiki.app, page)
+  const before = await readFile(page, 'utf8')
+  assert.match(before, /启动命令：`npm run dev`/)
+  assert.match(before, /\| 9 \| 【模块】bug 9 \| 已修复 \|/)
+  await writeFile(page, `${before.slice(0, before.indexOf('## 人工备注'))}## 人工备注\n\n端口其实是 8080\n`)
+  await runBugfixCli(['wiki'], { home, stdout: () => {}, launch: false })
+  assert.match(await readFile(page, 'utf8'), /## 人工备注\n\n端口其实是 8080\n$/)
+  assert.match(await readFile(path.join(home, 'wiki', 'index.md'), 'utf8'), /共 2 个 bug：已修复 2（其中实际运行验证过 2）/)
+})
+
+test('non-frontend, unmapped product, and agent failure end in reported states without code changes', async () => {
+  const home = await makeHome()
+  const repo = await makeRepo()
+  await configure(home, repo)
+
+  process.env.FAKE_MODE = 'backend'
+  await tick(home, { ...quiet, fetch: async () => respond([bug(1)]) })
+  process.env.FAKE_MODE = 'silent'
+  try {
+    await tick(home, { ...quiet, fetch: async () => respond([bug(1), bug(2), bug(3, { productId: 999 })]) })
+  } finally {
+    delete process.env.FAKE_MODE
+  }
+
+  const { bugs } = await loadLedger(home)
+  assert.equal(bugs[1].status, 'NOT_FRONTEND')
+  assert.equal(bugs[2].status, 'FAILED')
+  assert.match(bugs[2].lastError, /missing: 未安装；fake: 未生成结果文件/)
+  assert.equal(bugs[3].status, 'NEEDS_INFO')
+  assert.match(await readFile(path.join(bugDir(home, 3), 'report.md'), 'utf8'), /add-repo --product 999/)
+})
+
+test('a result claiming a commit that is not on the autofix branch is rejected', async () => {
+  const home = await makeHome()
+  await configure(home, await makeRepo())
+  const liar = path.join(home, 'liar.mjs')
+  await writeFile(liar, `
+import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+const directory = process.argv[2].match(/BUG 目录：(.+?)，模式/)[1]
+const context = JSON.parse(readFileSync(path.join(directory, 'context.json'), 'utf8'))
+if (context.mode === 'fix') writeFileSync(context.resultFile, JSON.stringify({ outcome: 'FIXED', repo: 'app', commit: 'deadbeefdeadbeef', notified: true }))
+`)
+  await updateConfig(home, user => { user.agents = ['liar']; user.agentCommands.liar = [process.execPath, liar, '{prompt}'] })
+  await tick(home, { ...quiet, fetch: async () => respond([bug(5)]) })
+  const entry = (await loadLedger(home)).bugs[5]
+  assert.equal(entry.status, 'FAILED')
+  assert.match(entry.lastError, /不在 autofix 分支上/)
+})
+
+test('a live lock makes the tick enqueue only', async () => {
+  const home = await makeHome()
+  await configure(home, await makeRepo())
+  await mkdir(path.join(home, 'bugs'), { recursive: true })
+  await writeFile(path.join(home, 'bugs', 'lock.json'), JSON.stringify({ pid: process.pid }))
+  const result = await tick(home, { ...quiet, fetch: async () => respond([bug(4)]) })
+  assert.equal(result.state, 'busy')
+  assert.equal((await loadLedger(home)).bugs[4].status, 'QUEUED')
+  assert.deepEqual(await calls(home), [])
+})
+
+test('cli stores the work code, maps a repository, and reorders agents', async () => {
+  const home = await makeHome()
+  const repo = await makeRepo()
+  const lines = []
+  const options = { home, stdout: line => lines.push(line) }
+  await runBugfixCli(['config'], options)
+  assert.match(lines.join('\n'), /尚未配置工号/)
+  await runBugfixCli(['config', '--work-code', '409607'], options)
+  await runBugfixCli(['add-repo', '--product', '129', '--path', repo, '--modules', '考点地图'], options)
+  await runBugfixCli(['use', 'cursor'], options)
+
+  const config = await loadConfig(home)
+  assert.equal(config.workCode, '409607')
+  assert.equal(config.notifyTo, '409607')
+  assert.deepEqual(config.agents, ['cursor', 'codex', 'claude'])
+  assert.deepEqual(config.products[129], [{ name: path.basename(repo), path: repo, baseBranch: 'main', modules: '考点地图' }])
+})
+
+test('scheduler definitions for macOS and Windows carry the interval and script', () => {
+  const plist = buildPlist({ node: '/usr/bin/node', script: '/home/a&b/poll.mjs', intervalSeconds: 300, logFile: '/tmp/poll.log', env: { PATH: '/bin' } })
+  assert.match(plist, /<key>StartInterval<\/key><integer>300<\/integer>/)
+  assert.match(plist, /<string>\/home\/a&amp;b\/poll\.mjs<\/string>/)
+  assert.deepEqual(buildSchtasksArgs({ node: 'C:\\node.exe', script: 'C:\\x\\poll.mjs', minutes: 5 }),
+    ['/Create', '/F', '/SC', 'MINUTE', '/MO', '5', '/TN', 'FrontendWorkFlowBugfix', '/TR', '"C:\\node.exe" "C:\\x\\poll.mjs"'])
+})

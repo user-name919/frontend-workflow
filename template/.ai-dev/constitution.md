@@ -38,3 +38,10 @@
 - The main agent writes artifacts and code. A reviewer sub-agent may **release a task** when confirmed acceptance is met (`review-authority.md`). That is not a `scope`/`final` approval and does not forge `approvals.*.approvedBy`.
 - Execution defects and missing gatherable evidence go back to the main agent. Product, ownership, and contract gaps go to a human. Host dispatch follows `coordinator.md`. When Task / sub-agent tools exist, use them for review. `assisted` is only the fallback when a fresh reviewer context cannot be spawned.
 - `prepare-review` / `review-delivery` contract success is not a workflow gate and must be adapted before `record-review`.
+
+## Bug autofix track
+
+- The local bug auto-fix loop (`bug-autofix` skill) runs unattended. Within it, editing code in the dedicated `autofix/*` worktree, committing there locally, and notifying the bug owner through Yach are pre-authorized.
+- Human review happens after the notification: the owner verifies the commit and closes the bug.
+- Push, merge, PR, deploy, and changing the bug's status remain human-only.
+- A fix needs code evidence of the root cause. Without it, report instead of changing code.
