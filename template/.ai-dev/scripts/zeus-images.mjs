@@ -4,13 +4,23 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { browserPaths, imageType, openChrome, readAttachment, waitForLogin, zeusOrigin } from './lib/zeus-browser.mjs'
 
-function attachmentUrl(source) {
+// 奥丁/宙斯 steps 现状：截图多为腾讯云 COS 公网直链；旧单可能仍是本站 /data/upload。
+function isCosImageUrl(url) {
+  return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash &&
+    /^[\w.-]+\.cos\.[\w-]+\.myqcloud\.com$/i.test(url.hostname) &&
+    /^\/(?:[\w.-]+\/)*[\w.-]+\.(?:png|jpe?g)$/i.test(url.pathname)
+}
+
+function isZeusUploadUrl(url) {
+  return url.origin === zeusOrigin && !url.username && !url.password && !url.search && !url.hash &&
+    /^\/data\/upload\/(?:[\w-]+\/)*[\w.-]+\.(?:png|jpe?g)$/i.test(url.pathname)
+}
+
+function normalizeImageUrl(source) {
   const url = new URL(source, zeusOrigin)
-  if (url.origin !== zeusOrigin || url.username || url.password || url.search || url.hash ||
-      !/^\/data\/upload\/(?:[\w-]+\/)*[\w.-]+\.(?:png|jpe?g)$/i.test(url.pathname)) {
-    throw new Error('仅支持宙斯上传目录下的 PNG 和 JPEG')
-  }
-  return url.href
+  if (isCosImageUrl(url)) return { kind: 'cos', href: url.href }
+  if (isZeusUploadUrl(url)) return { kind: 'zeus', href: url.href }
+  throw new Error('仅支持 COS 直链或宙斯上传目录下的 PNG 和 JPEG')
 }
 
 function parseBug(bug) {
@@ -26,12 +36,21 @@ function parseBug(bug) {
     const src = Array.from(attributes).find(([, name]) => name.toLowerCase() === 'src')
     try {
       if (!src) throw new Error('缺少图片地址')
-      urls.add(attachmentUrl(src[2] ?? src[3] ?? src[4] ?? ''))
+      urls.add(normalizeImageUrl(src[2] ?? src[3] ?? src[4] ?? '').href)
     } catch {
       unsupported++
     }
   }
   return { id, urls: [...urls], unsupported }
+}
+
+async function downloadDirect(url) {
+  const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(20000) })
+  if (!response.ok) throw new Error('附件返回 HTTP ' + response.status)
+  const bytes = Buffer.from(await response.arrayBuffer())
+  const extension = imageType(bytes)
+  if (!extension) throw new Error('响应内容未经识别，仅支持 PNG 和 JPEG 图片')
+  return { extension, bytes }
 }
 
 function jobFor(directory, id, url) {
@@ -76,7 +95,7 @@ async function pendingJobs(directory) {
       const pending = path.join(directory, folder.name, file)
       try {
         const { url } = JSON.parse(await readFile(pending, 'utf8'))
-        const job = jobFor(directory, folder.name, attachmentUrl(url))
+        const job = jobFor(directory, folder.name, normalizeImageUrl(url).href)
         if (pending !== job.pending) throw new Error('待取附件记录与文件名不一致')
         jobs.push(job)
       } catch (error) {
@@ -122,7 +141,7 @@ export async function zeusImages({ command, feature, bug, homeDir, launch = open
       results.push({ id: job.id, url: job.url, file })
       await rm(job.pending, { force: true })
     } else {
-      // 先落待取记录，再启动浏览器。中断后 resume 可以重新处理整批。
+      // 先落待取记录，再下载或启动浏览器。中断后 resume 可以重新处理整批。
       if (command === 'fetch') {
         await mkdir(path.dirname(job.base), { recursive: true, mode: 0o700 })
         await atomicWrite(job.pending, JSON.stringify({ url: job.url }))
@@ -131,8 +150,29 @@ export async function zeusImages({ command, feature, bug, homeDir, launch = open
     }
   }
 
-  const base = { images: results, unsupported }
-  if (!pending.length) return { ...base, status: unsupported ? 'incomplete' : 'ready' }
+  const errors = []
+  const cosPending = []
+  const zeusPending = []
+  for (const job of pending) {
+    if (normalizeImageUrl(job.url).kind === 'cos') cosPending.push(job)
+    else zeusPending.push(job)
+  }
+
+  for (const job of cosPending) {
+    try {
+      const result = await downloadDirect(job.url)
+      const file = job.base + '.' + result.extension
+      await mkdir(path.dirname(job.base), { recursive: true, mode: 0o700 })
+      await atomicWrite(file, result.bytes)
+      results.push({ id: job.id, url: job.url, file })
+      await rm(job.pending, { force: true })
+    } catch (error) {
+      errors.push({ id: job.id, url: job.url, message: error.message.split('\n')[0] })
+    }
+  }
+
+  const base = { images: results, unsupported, errors }
+  if (!zeusPending.length) return { ...base, status: errors.length || unsupported ? 'incomplete' : 'ready' }
   if (command !== 'login') {
     try {
       await access(marker)
@@ -146,11 +186,10 @@ export async function zeusImages({ command, feature, bug, homeDir, launch = open
   try {
     context = await launch({ homeDir, interactive: command === 'login' })
   } catch (error) {
-    return { ...base, status: 'incomplete', errors: [{ message: error.message.split('\n')[0] }] }
+    return { ...base, status: 'incomplete', errors: [...errors, { message: error.message.split('\n')[0] }] }
   }
-  const errors = []
   try {
-    for (const job of pending) {
+    for (const job of zeusPending) {
       try {
         let result = await readAttachment(context, job.url)
         if (result.status === 'login_required' && command === 'login') {

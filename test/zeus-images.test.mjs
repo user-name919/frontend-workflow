@@ -101,7 +101,7 @@ test('forbidden, missing, unknown HTML and truncated images remain pending, retr
   assert.equal(requests.filter(url => url.endsWith(first)).length, 1)
 })
 
-test('only real img src attributes from the allowed upload directory can schedule requests', async t => {
+test('only real img src attributes from COS or the Zeus upload directory can schedule requests', async t => {
   const dirs = await fixture(t)
   const launch = () => assert.fail('不应启动 Chrome')
   const invoke = bug => zeusImages({ ...dirs, command: 'fetch', bug, launch })
@@ -110,6 +110,45 @@ test('only real img src attributes from the allowed upload directory can schedul
   assert.equal(blocked.unsupported, 3)
   assert.equal(blocked.status, 'incomplete')
   await assert.rejects(invoke({ id: '../other', steps: '' }), /Bug 对象/)
+})
+
+test('COS image URLs download directly without Chrome; Zeus upload remains the fallback', async t => {
+  const dirs = await fixture(t)
+  const cos = 'https://application-rd-ai-1252161091.cos.ap-beijing.myqcloud.com/zeusBug/2026/11/26/demo.png'
+  const originalFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = originalFetch })
+  let fetched = 0
+  globalThis.fetch = async (url) => {
+    fetched += 1
+    assert.equal(String(url), cos)
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength)
+    }
+  }
+  const ready = await zeusImages({
+    ...dirs,
+    command: 'fetch',
+    bug: { id: 9, steps: `<img src="${cos}">` },
+    launch: () => assert.fail('COS 直链不应启动 Chrome')
+  })
+  assert.equal(ready.status, 'ready')
+  assert.equal(ready.images.length, 1)
+  assert.equal(fetched, 1)
+  assert.deepEqual(await readFile(ready.images[0].file), png)
+
+  const mixed = await zeusImages({
+    ...dirs,
+    command: 'fetch',
+    bug: { id: 10, steps: `<img src="${cos}"><img src="${first}">` },
+    launch: async () => ({
+      request: { get: async () => fakeResponse(jpg) },
+      close: async () => {}
+    })
+  })
+  assert.equal(mixed.status, 'ready')
+  assert.equal(mixed.images.length, 2)
 })
 
 test('known SSO redirect queues without following it, unrelated redirect is reported', async t => {
