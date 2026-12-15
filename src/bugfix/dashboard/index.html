@@ -40,6 +40,8 @@
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></symbol>
     <symbol id="i-git" viewBox="0 0 24 24"><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></symbol>
     <symbol id="i-code" viewBox="0 0 24 24"><path d="m18 16 4-4-4-4" /><path d="m6 8-4 4 4 4" /><path d="m14.5 4-5 16" /></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6" /><path d="M12 19h8" /></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14m7-7-7 7-7-7" /></symbol>
     <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m4.9 4.9 14.2 14.2" /></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></symbol>
@@ -94,6 +96,33 @@
           <section id="detail-panel" class="inspector" aria-labelledby="detail-title">
             <div class="panel-heading"><h2 id="detail-title">Bug 详情</h2><svg aria-hidden="true"><use href="#i-file"/></svg></div>
             <div id="detail"><div class="empty"><span class="empty-icon"><svg aria-hidden="true"><use href="#i-file"/></svg></span><p>选择一个 Bug 查看详情</p></div></div>
+            <section id="run-inspector" class="run-inspector" aria-label="执行详情" hidden>
+              <div id="run-tabs" class="run-tabs" role="tablist" aria-label="执行详情">
+                <button type="button" id="tab-progress" role="tab" aria-controls="run-progress" aria-selected="true" data-view="progress"><svg aria-hidden="true"><use href="#i-activity"/></svg>处理进度</button>
+                <button type="button" id="tab-log" role="tab" aria-controls="run-log" aria-selected="false" data-view="log" tabindex="-1"><svg aria-hidden="true"><use href="#i-terminal"/></svg>执行日志</button>
+                <button type="button" id="tab-result" role="tab" aria-controls="run-result" aria-selected="false" data-view="result" tabindex="-1"><svg aria-hidden="true"><use href="#i-file"/></svg>修复结果</button>
+                <button type="button" id="tab-conflict" role="tab" aria-controls="run-conflict" aria-selected="false" data-view="conflict" tabindex="-1" hidden><svg aria-hidden="true"><use href="#i-alert"/></svg>冲突分析</button>
+              </div>
+              <div id="run-toolbar" class="run-toolbar">
+                <label id="run-picker-label" class="run-picker" hidden><svg aria-hidden="true"><use href="#i-clock"/></svg><select id="run-picker" aria-label="选择执行记录"></select></label>
+                <span id="run-state" class="run-state" hidden></span>
+              </div>
+              <p id="run-error" class="run-error" role="status" hidden></p>
+              <div id="run-progress" class="run-pane" role="tabpanel" aria-labelledby="tab-progress" tabindex="0"></div>
+              <div id="run-log" class="run-pane" role="tabpanel" aria-labelledby="tab-log" tabindex="0" hidden>
+                <div id="log-console" class="log-console" hidden>
+                  <div class="log-toolbar">
+                    <select id="log-attempt" aria-label="选择 Agent 尝试"></select>
+                    <button id="log-follow" type="button" aria-pressed="true"><svg aria-hidden="true"><use href="#i-arrow-down"/></svg>跟随最新</button>
+                  </div>
+                  <div id="log-omitted" class="log-omitted" hidden>此处显示最近一段输出</div>
+                  <pre id="log-text" tabindex="0" aria-label="Agent 日志"></pre>
+                </div>
+                <div id="log-placeholder"></div>
+              </div>
+              <div id="run-result" class="run-pane" role="tabpanel" aria-labelledby="tab-result" tabindex="0" hidden></div>
+              <div id="run-conflict" class="run-pane" role="tabpanel" aria-labelledby="tab-conflict" tabindex="0" hidden></div>
+            </section>
           </section>
         </div>
       </main>

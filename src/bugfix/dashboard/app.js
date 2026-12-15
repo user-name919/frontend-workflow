@@ -110,15 +110,16 @@ function renderOverview() {
 }
 
 let listKey
-function renderList() {
+function renderList(resetMissing = false) {
   const stages = Object.keys(labels)
   const query = $('search').value.trim().toLowerCase()
   const bugs = snapshot.bugs.filter(bug => {
     if (filter !== 'all' && !filters[filter].includes(bug.status)) return false
     return !query || ['bug-' + bug.id, bug.title, bug.repo].some(value => String(value ?? '').toLowerCase().includes(query))
   }).sort((a, b) => stages.indexOf(a.status) - stages.indexOf(b.status) || a.id - b.id)
-  // 选中项从过滤结果消失时，详情切换到当前可见的第一条。
-  if (!bugs.some(bug => bug.id === selected)) selected = bugs[0]?.id
+  // 实时刷新可能让已完成的 Bug 离开「待处理」列表，继续保留正在看的详情。
+  if (!snapshot.bugs.some(bug => bug.id === selected) ||
+      (resetMissing && !bugs.some(bug => bug.id === selected))) selected = bugs[0]?.id
   const key = JSON.stringify([selected, snapshot.configured, snapshot.bugs.length, filter, query, bugs.map(({ id, title, status, repo }) => [id, title, status, repo])])
   if (listKey === key) return
   listKey = key
@@ -139,6 +140,7 @@ function renderList() {
       selected = bug.id
       renderList()
       renderDetail()
+      refreshInspection()
       $('list').querySelector('[aria-current="true"]')?.focus({ preventScroll: true })
       if (matchMedia('(max-width: 650px)').matches) $('detail-panel').scrollIntoView({ block: 'start' })
     })
@@ -146,7 +148,7 @@ function renderList() {
   }
 }
 
-async function renderDetail() {
+function renderDetail() {
   const bug = snapshot.bugs.find(item => item.id === selected)
   if (!bug) {
     if (detailKey !== 'empty') $('detail').replaceChildren(emptyState('file', '选择一个 Bug 查看详情'))
@@ -165,7 +167,7 @@ async function renderDetail() {
   detail.replaceChildren(heading, node('h2', bug.title))
   const facts = node('dl', undefined, 'facts')
   for (const [label, value] of Object.entries({
-    仓库: bug.repo, 产品: bug.productId, 处理轮次: bug.rounds,
+    仓库: bug.repo, 产品: bug.productId, 已完成轮次: bug.rounds,
     验证证据: bug.evidenceLevel ? '第 ' + bug.evidenceLevel + ' 级' : null,
     知音楼: bug.notified === true ? '已发送' : bug.notified === false ? '未发送' : null,
     修复提交: bug.commit
@@ -176,8 +178,6 @@ async function renderDetail() {
     facts.append(group)
   }
   detail.append(facts)
-  if (bug.summary) detail.append(node('p', bug.summary, 'detail-copy'))
-  if (bug.lastError) detail.append(node('p', bug.lastError, 'detail-copy error'))
   const actions = node('div', undefined, 'actions detail-actions')
   if (connected && !busy) {
     if (bug.status === 'IGNORED') {
@@ -200,17 +200,7 @@ async function renderDetail() {
     }
   }
   if (actions.childElementCount) detail.append(actions)
-  if (bug.application) renderApplication(detail, bug.application)
-  const report = node('pre', '读取报告中…')
-  const reportSection = node('section', undefined, 'report')
-  const reportTitle = node('h3')
-  reportTitle.append(icon('file'), '修复报告')
-  reportSection.append(reportTitle, report)
-  detail.append(reportSection)
-  try {
-    const data = await api('/api/bugs/' + bug.id)
-    report.textContent = data.report || '暂无报告'
-  } catch (error) { report.textContent = error.message }
+  if (bug.application && bug.application.status !== 'conflict') renderApplication(detail, bug.application)
 }
 
 function renderApplication(detail, result) {
@@ -228,9 +218,311 @@ function renderApplication(detail, result) {
     section.append(list)
   }
   if (result.analysisStatus === 'pending') section.append(node('p', '正在分析冲突…', 'muted'))
+  if (result.analysisStatus === 'unavailable') section.append(node('p', '暂未获得分析结果', 'muted'))
   if (result.analysis) section.append(node('h3', '冲突分析'), node('pre', result.analysis))
   detail.append(section)
 }
+
+const runStates = { running: '执行中', finished: '已结束', interrupted: '已中断', legacy: '历史记录' }
+const imageStates = { ready: '截图已读取', login_required: '宙斯截图需要重新登录', unavailable: '截图工具不可用', incomplete: '截图读取不完整' }
+let inspection
+
+function runLabel(run) {
+  if (run.mode === 'legacy') return run.round ? '第 ' + run.round + ' 轮 · 历史报告' : '旧版执行记录'
+  return '第 ' + run.round + ' 轮 · ' + (run.mode === 'notify' ? '补发通知' : '修复') + ' · ' + time(run.startedAt)
+}
+
+function setOptions(select, options, value) {
+  const key = JSON.stringify(options)
+  if (key !== select.dataset.options) {
+    select.dataset.options = key
+    select.replaceChildren(...options.map(([id, label]) => new Option(label, id)))
+  }
+  select.value = value ?? ''
+}
+
+function showRunTab(state, tab) {
+  state.tab = tab
+  for (const button of $('run-tabs').querySelectorAll('[role="tab"]')) {
+    const active = button.dataset.view === tab
+    button.tabIndex = active ? 0 : -1
+    button.setAttribute('aria-selected', String(active))
+    $('run-' + button.dataset.view).hidden = !active
+  }
+  drawRunView(state)
+}
+
+async function refreshInspection() {
+  const bug = snapshot.bugs.find(item => item.id === selected)
+  $('run-inspector').hidden = !bug
+  if (!bug) {
+    inspection = null
+    return
+  }
+  if (inspection?.id !== bug.id) {
+    inspection = { id: bug.id, bug, runs: [], tab: 'progress', log: {}, loaded: false }
+    $('tab-conflict').hidden = bug.application?.status !== 'conflict'
+    showRunTab(inspection, bug.status === 'IN_PROGRESS' || bug.status === 'QUEUED' ? 'progress' : 'result')
+  }
+  const state = inspection
+  state.bug = bug
+  $('tab-conflict').hidden = bug.application?.status !== 'conflict'
+  if (state.tab === 'conflict' && $('tab-conflict').hidden) showRunTab(state, 'progress')
+  else if (state.tab === 'conflict') drawRunView(state)
+  if (state.listing || !connected) return
+  state.listing = true
+  try {
+    const { runs } = await api('/api/bugs/' + bug.id + '/runs')
+    if (state !== inspection) return
+    state.loaded = true
+    state.runs = runs
+    const active = runs.find(run => run.state === 'running')
+    const latestFix = runs.find(run => run.mode === 'fix')
+    // 默认跟随当前执行。用户手动选过轮次后，持续留在选中的记录上。
+    if (!runs.some(run => run.id === state.runId)) {
+      state.pinned = false
+      state.runId = (state.tab === 'result' ? latestFix : active)?.id || latestFix?.id || runs[0]?.id
+    } else if (!state.pinned && state.tab !== 'result' && active) state.runId = active.id
+    drawRunView(state)
+  } catch (error) {
+    if (state === inspection) setRunError(error.message)
+  } finally { state.listing = false }
+}
+
+function setRunError(message = '') {
+  $('run-error').textContent = message
+  $('run-error').hidden = !message
+}
+
+function describeEvent(event, run) {
+  const agent = String(event.agent || '')
+  switch (event.step) {
+    case 'started': return [run.mode === 'notify' ? '开始补发通知' : '领取修复任务']
+    case 'images_started': return ['正在读取宙斯截图']
+    case 'images_finished': return [imageStates[event.status] || '已检查截图',
+      event.status === 'ready' ? '找到 ' + event.count + ' 张截图' : event.message, event.status !== 'ready' ? 'warning' : '']
+    case 'agent_skipped': return [agent + ' 不可用', '未找到可执行程序', 'warning']
+    case 'agent_started': return [(event.attempt > 1 ? '切换至 ' : '启动 ') + agent, '第 ' + event.attempt + ' 次尝试']
+    case 'checking_result': return ['校验 ' + agent + ' 的结果']
+    case 'agent_finished': return [event.message ? agent + ' 尝试未通过' : agent + ' 结果已通过校验',
+      event.message, event.message ? 'warning' : '']
+    default: return [event.step]
+  }
+}
+
+function resultLabel(run, data) {
+  if (run.state === 'interrupted') return '执行中断'
+  if (run.mode === 'notify') return data.result?.notified ? '通知已发送' : '通知未发送'
+  return labels[data.result?.status] || '处理已结束'
+}
+
+function drawRunProgress(run, data) {
+  const panel = $('run-progress')
+  if (run.mode === 'legacy') {
+    panel.replaceChildren(emptyState('activity', '旧版记录没有分步进度'))
+    return
+  }
+  const steps = data.events.map(event => {
+    const [title, notes, tone] = describeEvent(event, run)
+    return [title, notes, tone, event.at]
+  })
+  if (run.state !== 'running') steps.push([resultLabel(run, data), data.error || data.result?.lastError,
+    run.state === 'interrupted' ? 'warning' : '', run.finishedAt])
+  steps.reverse()
+  const latest = steps.shift() || ['正在准备执行']
+  const current = node('div', undefined, 'run-current')
+  current.dataset.state = run.state
+  current.dataset.tone = latest[2] || ''
+  const mark = node('span', undefined, 'run-mark')
+  mark.append(icon(latest[2] ? 'alert' : 'activity'))
+  const caption = node('div')
+  caption.append(node('strong', latest[0]))
+  if (latest[1]) caption.append(node('p', latest[1]))
+  current.append(mark, caption, node('span', latest[3] ? time(latest[3]) : '', 'run-time'))
+  const timeline = node('ol', undefined, 'run-timeline')
+  for (const [title, notes, tone, at] of steps) {
+    const row = node('li')
+    row.dataset.tone = tone || ''
+    const description = node('div')
+    description.append(node('strong', title))
+    if (notes) description.append(node('p', notes))
+    row.append(description, node('span', at ? time(at) : '', 'run-time'))
+    timeline.append(row)
+  }
+  panel.replaceChildren(current)
+  if (steps.length) panel.append(timeline)
+}
+
+function drawRunResult(state, run, data) {
+  const panel = $('run-result')
+  panel.replaceChildren()
+  if (run.state === 'running') {
+    panel.append(emptyState('file', '本轮结果尚未生成'))
+    return
+  }
+  const result = data.result || (run.id === 'legacy' && !state.runs.some(item => item.mode === 'fix') ? state.bug : null)
+  if (result?.status) panel.append(badge(result.status))
+  if (result?.summary) panel.append(node('p', result.summary, 'result-summary'))
+  if (result?.lastError || data.error) panel.append(node('p', result?.lastError || data.error, 'result-summary error'))
+  if (run.state === 'interrupted' && !data.error) panel.append(node('p', '本轮中断，未生成结果', 'result-summary error'))
+  const facts = node('dl', undefined, 'result-facts')
+  for (const [name, value] of [
+    ['执行 Agent', result?.agent], ['仓库', result?.repo],
+    ['验证证据', result?.evidenceLevel ? '第 ' + result.evidenceLevel + ' 级' : null],
+    ['修复提交', result?.commit], ['知音楼', result?.notified == null ? null : result.notified ? '已发送' : '未发送']
+  ]) {
+    if (!value) continue
+    const fact = node('div')
+    fact.append(node('dt', name), node('dd', value, name === '修复提交' ? 'code' : ''))
+    facts.append(fact)
+  }
+  if (facts.childElementCount) panel.append(facts)
+  if (data.report) {
+    const report = node('div', undefined, 'run-report')
+    report.append(node('h3', '修复报告'), node('pre', data.report))
+    panel.append(report)
+  } else if (run.mode !== 'notify' && run.state !== 'interrupted') {
+    panel.append(emptyState('file', '暂无修复报告'))
+  }
+}
+
+function setLogFollow(log, follow) {
+  log.follow = follow
+  $('log-follow').setAttribute('aria-pressed', String(follow))
+  if (follow) $('log-text').scrollTop = $('log-text').scrollHeight
+}
+
+async function drawRunLog(state, view, run, data) {
+  const attempts = data.attempts
+  $('log-console').hidden = !attempts.length
+  if (!attempts.length) {
+    $('log-placeholder').replaceChildren(emptyState('terminal', run.state === 'running' ? '等待 Agent 启动' : '本次执行没有 Agent 日志'))
+    return true
+  }
+  $('log-placeholder').replaceChildren()
+  const log = state.log
+  const attempt = log.pinned && attempts.find(item => item.attempt === log.attempt) || attempts.at(-1)
+  setOptions($('log-attempt'), attempts.map(item => [item.attempt, run.mode === 'legacy'
+    ? item.agent : '尝试 ' + item.attempt + ' · ' + item.agent]), attempt.attempt)
+  if (log.attempt !== attempt.attempt || log.loadedAttempt !== attempt.attempt) {
+    Object.assign(log, { attempt: attempt.attempt, loadedAttempt: attempt.attempt, cursor: null, text: '', omitted: false })
+    $('log-text').textContent = '读取日志中…'
+    $('log-omitted').hidden = true
+    setLogFollow(log, true)
+  }
+  const query = new URLSearchParams({ attempt: attempt.attempt })
+  if (log.cursor !== null) query.set('cursor', log.cursor)
+  const chunk = await api(view.url + '/log?' + query)
+  if (state !== inspection || view !== state.view || log !== state.log) return false
+  log.cursor = chunk.cursor
+  if (chunk.reset) {
+    log.text = ''
+    log.omitted = false
+  }
+  if (chunk.text || chunk.reset) {
+    log.text += chunk.text
+    log.omitted ||= chunk.omitted || log.text.length > 160_000
+    log.text = log.text.slice(-160_000)
+    // 控制台转义序列作为普通字符过滤，所有日志都以纯文本显示。
+    $('log-text').textContent = log.text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '') || '暂无输出'
+    $('log-omitted').hidden = !log.omitted
+  } else if (!log.text) $('log-text').textContent = run.state === 'running' ? '等待日志输出…' : '暂无输出'
+  if (log.follow && (chunk.text || chunk.reset)) $('log-text').scrollTop = $('log-text').scrollHeight
+  return !chunk.hasMore
+}
+
+async function drawRunView(state) {
+  const run = state.runs.find(item => item.id === state.runId)
+  const { tab, bug } = state
+  const conflict = tab === 'conflict'
+  const showToolbar = Boolean(run) && !conflict
+  $('run-toolbar').hidden = !showToolbar
+  $('run-picker-label').hidden = !showToolbar
+  $('run-state').hidden = !showToolbar
+  if (showToolbar) {
+    setOptions($('run-picker'), state.runs.map(item => [item.id, runLabel(item)]), run.id)
+    $('run-state').dataset.state = run.state
+    $('run-state').textContent = runStates[run.state]
+  }
+  const key = JSON.stringify([tab, run?.id, run?.state, conflict ? bug.application : null, state.loaded, !run && bug.status])
+  if (state.view?.key !== key) {
+    const samePane = state.view?.tab === tab && state.view?.runId === run?.id
+    if (state.log.runId !== run?.id) state.log = { runId: run?.id }
+    state.view = { key, tab, runId: run?.id, url: '/api/bugs/' + bug.id + '/runs/' + run?.id }
+    if (!samePane && tab !== 'log') $('run-' + tab).replaceChildren()
+    if (tab === 'log' && !state.log.loadedAttempt) {
+      $('log-console').hidden = true
+      $('log-placeholder').replaceChildren()
+    }
+    setRunError()
+  }
+  const view = state.view
+  if (view.done || view.pending) return
+  if (conflict) {
+    const panel = $('run-conflict')
+    panel.replaceChildren()
+    if (bug.application) renderApplication(panel, bug.application)
+    view.done = true
+    return
+  }
+  if (!run) {
+    const message = !state.loaded ? '正在读取执行记录…' : bug.status === 'IN_PROGRESS'
+      ? '等待执行进度上报' : bug.status === 'QUEUED' ? '排队中，等待领取' : '暂无执行记录'
+    const panel = $(tab === 'log' ? 'log-placeholder' : 'run-' + tab)
+    $('log-console').hidden = true
+    panel.replaceChildren(emptyState(tab === 'log' ? 'terminal' : 'activity', message))
+    view.done = true
+    return
+  }
+  if (!connected) return
+  view.pending = true
+  try {
+    const data = await api(view.url + (tab === 'result' ? '?report=1' : ''))
+    // 切换 Bug、轮次或 Tab 时，忽略前一项还未返回的请求。
+    if (state !== inspection || view !== state.view) return
+    const dataKey = tab === 'log' ? null : JSON.stringify(data)
+    if (tab === 'progress' && dataKey !== view.dataKey) drawRunProgress(run, data)
+    else if (tab === 'result' && dataKey !== view.dataKey) drawRunResult(state, run, data)
+    view.dataKey = dataKey
+    const allRead = tab === 'log' ? await drawRunLog(state, view, run, data) : true
+    if (state !== inspection || view !== state.view) return
+    setRunError()
+    view.done = run.state !== 'running' && allRead
+  } catch (error) {
+    if (state === inspection && view === state.view) setRunError(error.message)
+  } finally { view.pending = false }
+}
+
+$('run-tabs').addEventListener('click', event => {
+  const tab = event.target.closest('[role="tab"]')
+  if (tab && inspection) showRunTab(inspection, tab.dataset.view)
+})
+$('run-tabs').addEventListener('keydown', event => {
+  const tabs = Array.from($('run-tabs').querySelectorAll('button:not([hidden])'))
+  const index = tabs.indexOf(event.target)
+  if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+    (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+  tabs[next].focus()
+  tabs[next].click()
+})
+$('run-picker').addEventListener('change', event => {
+  inspection.runId = event.target.value
+  inspection.pinned = true
+  drawRunView(inspection)
+})
+$('log-attempt').addEventListener('change', event => {
+  Object.assign(inspection.log, { attempt: Number(event.target.value), pinned: true })
+  inspection.view = null
+  drawRunView(inspection)
+})
+$('log-follow').addEventListener('click', () => setLogFollow(inspection.log, !inspection.log.follow))
+$('log-text').addEventListener('scroll', event => {
+  if (inspection?.tab !== 'log' || $('log-console').hidden) return
+  const output = event.target
+  if (inspection.log.follow && output.scrollHeight - output.clientHeight - output.scrollTop > 24) setLogFollow(inspection.log, false)
+})
 
 async function refresh() {
   if (refreshing) return
@@ -250,12 +542,14 @@ async function refresh() {
   renderOverview()
   renderList()
   renderDetail()
+  refreshInspection()
 }
 
 function renderSelection() {
   if (!snapshot) return
-  renderList()
+  renderList(true)
   renderDetail()
+  refreshInspection()
 }
 
 let lastUpdate
