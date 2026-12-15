@@ -127,12 +127,6 @@ export async function processBug(home, config, entry, now = () => new Date()) {
 
 async function handleBug(home, config, entry, now) {
   const candidates = config.products[String(entry.productId)] || []
-  if (!candidates.length) {
-    const reason = `productId ${entry.productId} 未配置仓库映射。在对应仓库执行：frontend-work-flow bugfix add-repo --product ${entry.productId} --path .`
-    await writeFallbackReport(home, entry, reason)
-    return patchEntry(home, entry.id, { status: 'NEEDS_INFO', lastError: reason, notified: false, rounds: (entry.rounds || 0) + 1, finishedAt: now().toISOString() })
-  }
-
   const directory = bugDir(home, entry.id)
   if (entry.rounds) {
     // 保留上一轮报告和结果，执行中的 Agent 会继续使用原有文件名。
@@ -143,6 +137,11 @@ async function handleBug(home, config, entry, now) {
       })
       if (previous) await writeFile(path.join(directory, `round-${entry.rounds}-${file}`), previous)
     }
+  }
+  if (!candidates.length) {
+    const reason = `productId ${entry.productId} 未配置仓库映射。在对应仓库执行：frontend-work-flow bugfix add-repo --product ${entry.productId} --path .`
+    await writeFallbackReport(home, entry, reason)
+    return patchEntry(home, entry.id, { status: 'NEEDS_INFO', lastError: reason, notified: false, rounds: (entry.rounds || 0) + 1, finishedAt: now().toISOString() })
   }
   await patchEntry(home, entry.id, { status: 'IN_PROGRESS', startedAt: now().toISOString(), lastError: null })
   const resultFile = path.join(bugDir(home, entry.id), 'result.json')

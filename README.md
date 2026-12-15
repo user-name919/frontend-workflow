@@ -200,6 +200,7 @@ npx --yes github:user-name919/frontend-workflow bugfix start
 
 ```bash
 frontend-work-flow bugfix status          # 定时任务状态和 bug 台账
+frontend-work-flow bugfix showWeb         # 打开本机自愈面板（start 时也会自动打开）
 frontend-work-flow bugfix run-once        # 立即处理一轮
 frontend-work-flow bugfix open <bug-id>   # 打开该 bug 的报告和 worktree
 frontend-work-flow bugfix use cursor      # 调整默认 Agent
@@ -216,6 +217,10 @@ AI 处理 bug 前会读对应仓库的页面。页面里「人工备注」以下
 修复提交和主仓库共用同一个 Git 仓库，可以直接在主目录 `git show <commit>` 查看、`git cherry-pick <commit>` 取用。想让 AI 继续处理某个 bug，在 Codex 或 Cursor 里说"继续处理 BUG-<id>"即可，上下文保存在 `~/.frontend-work-flow/bugs/BUG-<id>/`，与使用哪个工具无关。
 
 自动修复不会 push、merge 或修改 bug 单状态。Agent 以免确认方式运行，行为规则见 `src/bugfix/playbook.md`。
+
+本机面板可立即轮询、暂停与恢复、忽略、重试、补充信息后重试和登记仓库。对已修复的 Bug，开发者可以查看改动并确认将单个修复提交应用到自己的当前分支。发生冲突时，面板会尝试撤销这次应用，先显示冲突文件，再由可用的 Codex 或 Claude Code 补充分析。
+
+实现和取舍见 [本机面板与队列操作](docs/wiki/bugfix-web-01.md) 和 [应用修复与冲突分析](docs/wiki/bugfix-web-02.md)。
 
 ## 常用命令
 

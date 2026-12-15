@@ -4,7 +4,7 @@ const token = sessionStorage.getItem('dashboard-token')
 if (location.hash) history.replaceState(null, '', location.pathname)
 const labels = { IN_PROGRESS: '处理中', QUEUED: '排队中', NEEDS_INFO: '证据不足', FAILED: '失败', MANUAL: '转人工', FIXED: '已修复', NOT_FRONTEND: '非前端问题', IGNORED: '已忽略' }
 const retryable = ['FAILED', 'NEEDS_INFO', 'MANUAL', 'FIXED', 'NOT_FRONTEND']
-let snapshot, selected, detailKey, repoBug, hintBug, connected
+let snapshot, selected, detailKey, repoBug, hintBug, connected, applyTarget
 let refreshing = false
 
 async function api(url, body) {
@@ -124,15 +124,36 @@ async function renderDetail() {
       }
       if (!hasRepo) actions.append(action('登记仓库', () => openRepo(bug)))
       actions.append(action('忽略', () => bugAction(bug.id, 'ignore')))
+      if (bug.status === 'FIXED' && bug.commit) {
+        actions.prepend(action('查看改动', () => openDiff(bug.id)), action('应用修复提交', () => openApply(bug.id)))
+      }
     }
   }
   detail.append(actions)
+  if (bug.application) renderApplication(detail, bug.application)
   const report = node('pre', '读取报告中…')
   detail.append(report)
   try {
     const data = await api('/api/bugs/' + bug.id)
     report.textContent = data.report || '暂无报告'
   } catch (error) { report.textContent = error.message }
+}
+
+function renderApplication(detail, result) {
+  const section = node('section', undefined, 'application')
+  const states = { applying: '应用中', applied: '已应用', failed: '应用失败', conflict: '应用冲突' }
+  section.append(node('h3', states[result.status] + ' · ' + result.branch))
+  if (result.newCommit) section.append(node('p', result.newCommit, 'code'))
+  if (result.rolledBack) section.append(node('p', '已撤销本次应用，目标分支保持原状'))
+  if (result.error) section.append(node('p', result.error, 'error'))
+  if (result.files?.length) {
+    const list = node('ul')
+    for (const file of result.files) list.append(node('li', file, 'code'))
+    section.append(list)
+  }
+  if (result.analysisStatus === 'pending') section.append(node('p', '正在分析冲突…', 'muted'))
+  if (result.analysis) section.append(node('h3', '冲突分析'), node('pre', result.analysis))
+  detail.append(section)
 }
 
 async function refresh() {
@@ -175,6 +196,22 @@ function openRepo(bug) {
   $('repo-dialog').showModal()
 }
 
+async function openApply(id) {
+  const target = await api('/api/bugs/' + id + '/apply')
+  applyTarget = { id, target }
+  $('apply-target').textContent = target.repoPath + ' · ' + (target.branch || '游离 HEAD')
+  $('apply-summary').textContent = target.commit + '\n\n' + target.summary
+  $('confirm-apply').hidden = Boolean(target.blocked)
+  $('apply-error').textContent = target.blocked || ''
+  $('apply-dialog').showModal()
+}
+
+async function openDiff(id) {
+  const { diff } = await api('/api/bugs/' + id + '/diff')
+  $('fix-diff').textContent = diff
+  $('diff-dialog').showModal()
+}
+
 function onSubmit(form, errorId, handler) {
   form.addEventListener('submit', async event => {
     event.preventDefault()
@@ -199,5 +236,6 @@ onSubmit($('repo-form'), 'repo-error', async (form, button) => {
   if (button?.name === 'retry' && repoBug && String(repoBug.productId) === form.product) await bugAction(repoBug.id, 'retry')
 })
 onSubmit($('hint-form'), 'hint-error', ({ hint }) => bugAction(hintBug, 'retry', { hint }))
+onSubmit($('apply-form'), 'apply-error', () => bugAction(applyTarget.id, 'apply', applyTarget.target))
 refresh()
 setInterval(refresh, 2000)

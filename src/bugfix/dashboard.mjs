@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { bugDir, loadConfig, paths, readJson, resolveHome, writeJson } from './config.mjs'
 import { ActionError, changeBug, registerRepo, setPaused } from './control.mjs'
+import { analyzeConflict, applyFix, fixDiff, previewFix } from './apply-fix.mjs'
 import { loadLedger } from './ledger.mjs'
 import { lockHolder, withLock } from './lock.mjs'
 import { drainQueue, tick } from './poll.mjs'
@@ -54,13 +55,13 @@ async function snapshot(home, scheduler) {
     poll: ledger.poll || null,
     products: config.products,
     bugs: Object.values(ledger.bugs).map(entry => {
-      const { id, title, productId, status, rounds, repo, commit, evidenceLevel, summary, lastError, notified, finishedAt } = entry
-      return { id, title, productId, status, rounds, repo, commit, evidenceLevel, summary, lastError, notified, finishedAt }
+      const { id, title, productId, status, rounds, repo, commit, evidenceLevel, summary, lastError, notified, finishedAt, applications } = entry
+      return { id, title, productId, status, rounds, repo, commit, evidenceLevel, summary, lastError, notified, finishedAt, application: applications?.at(-1) }
     })
   }
 }
 
-export async function startDashboardServer(home, { scheduler = schedulerRunning, poll = tick } = {}) {
+export async function startDashboardServer(home, { scheduler = schedulerRunning, poll = tick, analyze } = {}) {
   const token = randomBytes(32).toString('hex')
   let address
   const log = line => console.log(`${new Date().toISOString()} ${line}`)
@@ -93,7 +94,15 @@ export async function startDashboardServer(home, { scheduler = schedulerRunning,
       }
       if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { ok: true })
       if (req.method === 'GET' && url.pathname === '/api/state') return send(200, await snapshot(home, scheduler))
-      const match = /^\/api\/bugs\/(\d+)(?:\/(retry|ignore|unignore))?$/.exec(url.pathname)
+      const match = /^\/api\/bugs\/(\d+)(?:\/(retry|ignore|unignore|apply|diff))?$/.exec(url.pathname)
+      if (match?.[2] === 'diff' && req.method === 'GET') return send(200, { diff: await fixDiff(home, match[1]) })
+      if (match?.[2] === 'apply' && req.method === 'GET') return send(200, await previewFix(home, match[1]))
+      if (match?.[2] === 'apply' && req.method === 'POST') {
+        const { application, conflict } = await applyFix(home, match[1], await body(req))
+        const messages = { conflict: '检测到冲突，正在分析', applied: '已应用修复提交', failed: '应用失败' }
+        if (conflict) analyzeConflict(home, match[1], application, conflict, analyze).catch(error => log(error.message))
+        return send(200, { application, message: messages[application.status] })
+      }
       if (req.method === 'GET' && match && !match[2]) {
         if (!Object.hasOwn((await loadLedger(home)).bugs, match[1])) throw new ActionError('找不到这个 Bug', 404)
         const report = await readFile(path.join(bugDir(home, match[1]), 'report.md'), 'utf8').catch(error => {
@@ -116,7 +125,7 @@ export async function startDashboardServer(home, { scheduler = schedulerRunning,
         }
         return send(200, { message: paused ? '已请求暂停' : '已恢复，正在查单' })
       }
-      if (req.method === 'POST' && match?.[2]) {
+      if (req.method === 'POST' && ['retry', 'ignore', 'unignore'].includes(match?.[2])) {
         const { hint } = await body(req)
         await changeBug(home, match[1], match[2], hint)
         if (match[2] === 'retry' || match[2] === 'unignore') requestDrain()

@@ -47,6 +47,10 @@ dialog::backdrop { background: #1b2d2466; }
 label { display: grid; gap: 5px; margin: 12px 0; }
 input, textarea { width: 100%; border: 1px solid #cbd5cc; border-radius: 4px; padding: 7px; font: inherit; }
 dialog .actions { justify-content: flex-end; }
+.wide { width: min(850px, calc(100vw - 28px)); }
+.wide pre { max-height: min(62vh, 620px); }
+.application { padding-block: 13px; border-top: 1px solid var(--line); }
+.application ul { padding-left: 20px; }
 @media (max-width: 750px) {
   header { align-items: flex-start; flex-direction: column; }
   .overview { grid-template-columns: 1fr 1fr; }

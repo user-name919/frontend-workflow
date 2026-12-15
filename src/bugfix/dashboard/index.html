@@ -57,5 +57,19 @@
       <div class="actions"><button type="button" data-close>取消</button><button class="primary">提交并重试</button></div>
     </form>
   </dialog>
+  <dialog id="apply-dialog">
+    <form id="apply-form">
+      <h2>应用修复提交</h2>
+      <p id="apply-target"></p>
+      <pre id="apply-summary"></pre>
+      <p id="apply-error" role="alert" class="error"></p>
+      <div class="actions"><button type="button" data-close>关闭</button><button id="confirm-apply" class="primary">确认应用</button></div>
+    </form>
+  </dialog>
+  <dialog id="diff-dialog" class="wide">
+    <h2>修复改动</h2>
+    <pre id="fix-diff"></pre>
+    <div class="actions"><button type="button" data-close>关闭</button></div>
+  </dialog>
 </body>
 </html>

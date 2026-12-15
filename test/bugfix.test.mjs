@@ -6,6 +6,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 import { runBugfixCli } from '../src/bugfix/cli.mjs'
+import { applyFix, previewFix } from '../src/bugfix/apply-fix.mjs'
 import { changeBug, setPaused } from '../src/bugfix/control.mjs'
 import { startDashboardServer, showWeb } from '../src/bugfix/dashboard.mjs'
 import { bugDir, loadConfig, updateConfig } from '../src/bugfix/config.mjs'
@@ -312,4 +313,61 @@ test('showWeb starts a detached service and reuses its URL', async t => {
   const messages = []
   await runBugfixCli(['showWeb'], { home, launch: false, stdout: value => messages.push(value) })
   assert.deepEqual(messages, [url])
+})
+
+test('applying a fix rejects dirty and stale targets, applies a single commit, and rejects duplicate application', async () => {
+  const home = await makeHome()
+  const repo = await makeRepo()
+  await configure(home, repo)
+  await tick(home, { ...quiet, fetch: async () => respond([bug(7)]) })
+  const initial = await previewFix(home, '7')
+  assert.equal(initial.blocked, null)
+  await writeFile(path.join(repo, 'dirty.txt'), 'unsaved')
+  await assert.rejects(applyFix(home, '7', initial), /未提交改动/)
+  const git = (...args) => execFile('git', args, { cwd: repo })
+  await git('add', 'dirty.txt')
+  await git('commit', '-m', 'my work')
+  await assert.rejects(applyFix(home, '7', initial), /已变化/)
+  const preview = await previewFix(home, '7')
+  const { application } = await applyFix(home, '7', preview)
+  assert.equal(application.status, 'applied')
+  assert.match(await readFile(path.join(repo, 'app.js'), 'utf8'), /broken = false/)
+  assert.match((await previewFix(home, '7')).blocked, /已经在目标分支/)
+  assert.equal((await loadLedger(home)).bugs[7].applications.at(-1).newCommit, application.newCommit)
+})
+
+test('web application reports a real conflict, rolls it back, then publishes advisory analysis', async t => {
+  const home = await makeHome()
+  const repo = await makeRepo()
+  await configure(home, repo)
+  await tick(home, { ...quiet, fetch: async () => respond([bug(9)]) })
+  const git = async (...args) => (await execFile('git', args, { cwd: repo })).stdout.trim()
+  await writeFile(path.join(repo, 'app.js'), 'export const broken = "my change"\n')
+  await git('commit', '-am', 'my change')
+  let resumeAnalysis
+  const analyze = conflict => new Promise(resolve => {
+    resumeAnalysis = () => resolve(conflict.diff.includes('my change') && conflict.diff.includes('BUG-9') ? '双方改了同一行' : '')
+  })
+  const { address, token, server } = await startDashboardServer(home, { scheduler: async () => false, analyze })
+  t.after(() => { server.close(); server.closeAllConnections() })
+  const headers = { 'x-dashboard-token': token, 'content-type': 'application/json', origin: address }
+  const url = address + '/api/bugs/9/apply'
+  const target = await (await fetch(url, { headers })).json()
+  const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(target) })
+  assert.equal(response.status, 200)
+  const { application } = await response.json()
+  assert.deepEqual([application.status, application.rolledBack, application.files, application.analysisStatus],
+    ['conflict', true, ['app.js'], 'pending'])
+  assert.equal(await git('rev-parse', 'HEAD'), target.head)
+  assert.equal(await git('status', '--porcelain'), '')
+  resumeAnalysis()
+  const readState = async () => (await (await fetch(address + '/api/state', { headers })).json()).bugs[0].application
+  let final
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    final = await readState()
+    if (final.analysisStatus !== 'pending') break
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(final.analysis, '双方改了同一行')
+  assert.equal(final.analysisStatus, 'ready')
 })
