@@ -4,38 +4,104 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bug 自愈</title>
-  <link rel="stylesheet" href="/style.css">
-  <script defer src="/app.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
 </head>
 <body>
-  <header>
-    <h1>Bug 自愈</h1>
-    <div class="actions">
-      <span id="connection" role="status">连接中</span>
-      <button id="repo" disabled>登记仓库</button>
-      <button id="pause" disabled>暂停自愈</button>
-      <button id="poll" class="primary" disabled>立即轮询</button>
+  <svg xmlns="http://www.w3.org/2000/svg" class="icon-library" aria-hidden="true">
+    <!-- Lucide 0.468.0
+    ISC License
+
+    Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+    Permission to use, copy, modify, and/or distribute this software for any
+    purpose with or without fee is hereby granted, provided that the above
+    copyright notice and this permission notice appear in all copies.
+
+    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+    WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+    MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+    ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+    WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+    ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+    -->
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></symbol>
+    <symbol id="i-layout" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M3 9h18" /><path d="M9 21V9" /></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2" /><line x1="8" x2="16" y1="21" y2="21" /><line x1="12" x2="12" y1="17" y2="21" /></symbol>
+    <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" /></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3" /></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><line x1="10" x2="14" y1="2" y2="2" /><line x1="12" x2="15" y1="14" y2="11" /><circle cx="12" cy="14" r="8" /></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12" /><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" /></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></symbol>
+    <symbol id="i-git" viewBox="0 0 24 24"><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m18 16 4-4-4-4" /><path d="m6 8-4 4 4 4" /><path d="m14.5 4-5 16" /></symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m4.9 4.9 14.2 14.2" /></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></symbol>
+  </svg>
+  <div class="shell">
+    <aside class="sidebar" aria-label="自愈工作台">
+      <div class="brand">
+        <span class="brand-mark"><svg aria-hidden="true"><use href="#i-activity"/></svg></span>
+        <div><strong>Bug 自愈</strong><small>后链路工作台</small></div>
+      </div>
+      <nav aria-label="工作区">
+        <a class="nav-item active" href="#queue" aria-current="location"><svg aria-hidden="true"><use href="#i-layout"/></svg>运行概览</a>
+        <button id="repo" class="nav-item" disabled><svg aria-hidden="true"><use href="#i-folder"/></svg>登记仓库</button>
+      </nav>
+      <div class="sidebar-footer"><svg aria-hidden="true"><use href="#i-monitor"/></svg>本机工作区</div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>Bug 自愈</span><svg aria-hidden="true"><use href="#i-chevron"/></svg><strong>运行概览</strong></div>
+        <span id="connection" class="connection" data-state="pending" role="status">连接中</span>
+      </header>
+      <main>
+        <div class="page-heading">
+          <h1>自愈运行概览</h1>
+          <div class="actions page-actions">
+            <button id="pause" disabled><svg aria-hidden="true"><use id="pause-icon" href="#i-pause"/></svg><span id="pause-label">暂停自愈</span></button>
+            <button id="poll" class="primary" disabled><svg aria-hidden="true"><use href="#i-rotate"/></svg>立即轮询</button>
+          </div>
+        </div>
+        <section class="overview" aria-label="运行状态">
+          <div class="metric"><div class="metric-label"><span class="metric-icon teal"><svg aria-hidden="true"><use href="#i-activity"/></svg></span>自愈状态</div><strong id="mode">读取中</strong><span id="mode-note" class="metric-note">本机定时任务</span></div>
+          <div class="metric"><div class="metric-label"><span class="metric-icon blue"><svg aria-hidden="true"><use href="#i-rotate"/></svg></span>当前动作</div><strong id="activity">—</strong><span id="activity-note" class="metric-note">等待状态更新</span></div>
+          <div class="metric"><div class="metric-label"><span class="metric-icon amber"><svg aria-hidden="true"><use href="#i-clock"/></svg></span>上次查询</div><strong id="last" class="code">—</strong><span id="last-note" class="metric-note">暂无结果</span></div>
+          <div class="metric"><div class="metric-label"><span class="metric-icon neutral"><svg aria-hidden="true"><use href="#i-timer"/></svg></span>下次定时查询</div><strong id="next" class="code">—</strong><span id="next-note" class="metric-note">—</span></div>
+        </section>
+        <p id="notice" role="status" hidden></p>
+        <div class="layout">
+          <section id="queue" class="queue" aria-labelledby="queue-title">
+            <div class="panel-heading"><h2 id="queue-title">Bug 台账</h2><span id="count"></span></div>
+            <div class="filter-toolbar">
+              <div id="filters" class="filters" role="group" aria-label="筛选 Bug">
+                <button type="button" data-filter="all" aria-pressed="true">全部</button>
+                <button type="button" data-filter="active" aria-pressed="false">待处理</button>
+                <button type="button" data-filter="attention" aria-pressed="false">需关注</button>
+                <button type="button" data-filter="fixed" aria-pressed="false">已修复</button>
+              </div>
+              <label class="search"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" aria-label="搜索 Bug 编号、标题或仓库" placeholder="搜索 Bug"></label>
+            </div>
+            <div class="table-heading"><span>Bug</span><span>处理状态</span><span></span></div>
+            <div id="list" class="list" aria-label="Bug 列表"></div>
+          </section>
+          <section id="detail-panel" class="inspector" aria-labelledby="detail-title">
+            <div class="panel-heading"><h2 id="detail-title">Bug 详情</h2><svg aria-hidden="true"><use href="#i-file"/></svg></div>
+            <div id="detail"><div class="empty"><span class="empty-icon"><svg aria-hidden="true"><use href="#i-file"/></svg></span><p>选择一个 Bug 查看详情</p></div></div>
+          </section>
+        </div>
+      </main>
     </div>
-  </header>
-  <main>
-    <section class="overview" aria-label="运行状态">
-      <div><span>自愈状态</span><strong id="mode">读取中</strong></div>
-      <div><span>当前动作</span><strong id="activity">—</strong></div>
-      <div><span>上次查询</span><strong id="last">—</strong></div>
-      <div><span>下次定时查询</span><strong id="next">—</strong></div>
-    </section>
-    <p id="notice" role="status" hidden></p>
-    <div class="layout">
-      <section>
-        <div class="heading"><h2>Bug 台账</h2><span id="count"></span></div>
-        <div id="list" class="list"></div>
-      </section>
-      <aside id="detail" aria-label="Bug 详情"><p class="muted">选择一个 Bug 查看详情</p></aside>
-    </div>
-  </main>
-  <dialog id="repo-dialog">
+  </div>
+  <dialog id="repo-dialog" aria-labelledby="repo-title">
     <form id="repo-form">
-      <h2>登记产品仓库</h2>
+      <h2 id="repo-title">登记产品仓库</h2>
       <label>产品编号<input name="product" required inputmode="numeric" pattern="[0-9]+"></label>
       <label>仓库绝对路径<input name="repoPath" required placeholder="/Users/me/project"></label>
       <label>基准分支<input name="base" placeholder="默认使用仓库的当前分支"></label>
@@ -49,25 +115,25 @@
       </div>
     </form>
   </dialog>
-  <dialog id="hint-dialog">
+  <dialog id="hint-dialog" aria-labelledby="hint-title">
     <form id="hint-form">
-      <h2>补充信息后重试</h2>
+      <h2 id="hint-title">补充信息后重试</h2>
       <label>给下一轮 Agent 的线索<textarea name="hint" rows="5" required maxlength="4000" placeholder="例如复现入口、测试环境或具体操作步骤"></textarea></label>
       <p id="hint-error" role="alert" class="error"></p>
       <div class="actions"><button type="button" data-close>取消</button><button class="primary">提交并重试</button></div>
     </form>
   </dialog>
-  <dialog id="apply-dialog">
+  <dialog id="apply-dialog" aria-labelledby="apply-title">
     <form id="apply-form">
-      <h2>应用修复提交</h2>
+      <h2 id="apply-title">应用修复提交</h2>
       <p id="apply-target"></p>
       <pre id="apply-summary"></pre>
       <p id="apply-error" role="alert" class="error"></p>
       <div class="actions"><button type="button" data-close>关闭</button><button id="confirm-apply" class="primary">确认应用</button></div>
     </form>
   </dialog>
-  <dialog id="diff-dialog" class="wide">
-    <h2>修复改动</h2>
+  <dialog id="diff-dialog" class="wide" aria-labelledby="diff-title">
+    <h2 id="diff-title">修复改动</h2>
     <pre id="fix-diff"></pre>
     <div class="actions"><button type="button" data-close>关闭</button></div>
   </dialog>

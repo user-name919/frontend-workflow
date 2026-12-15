@@ -179,9 +179,10 @@ async function liveSession(home) {
 
 export async function showWeb(home, { open = true, runtimeInstalled = false } = {}) {
   const session = await withLock(`${sessionFile(home)}.lock`, async () => {
+    // 复用服务时也更新静态页面，让重新打开面板能看到本次安装的界面。
+    if (!runtimeInstalled) await installRuntime(home)
     let current = await liveSession(home)
     if (current) return current
-    if (!runtimeInstalled) await installRuntime(home)
     const locations = paths(home)
     await mkdir(locations.logs, { recursive: true })
     await rm(sessionFile(home), { force: true })
