@@ -455,7 +455,7 @@ test('showWeb replaces an idle service whose API predates folder selection', asy
   assert.equal(await showWeb(home, { open: false }), upgraded)
 })
 
-test('applying a fix preserves unrelated local files and blocks staged, overlapping and stale changes', async () => {
+test('applying a fix preserves unrelated local files and rejects stale targets', async () => {
   const home = await makeHome()
   const repo = await makeRepo()
   await configure(home, repo)
@@ -466,14 +466,8 @@ test('applying a fix preserves unrelated local files and blocks staged, overlapp
   await tick(home, { ...quiet, fetch: async () => respond([bug(7)]) })
   const initial = await previewFix(home, '7')
   assert.equal(initial.blocked, null)
-  await writeFile(path.join(repo, 'app.js'), 'my local edit')
-  await assert.rejects(applyFix(home, '7', initial), /修复涉及本地未提交的文件：app\.js/)
-  await writeFile(path.join(repo, 'app.js'), 'export const broken = true\n')
   await writeFile(path.join(repo, 'dirty.txt'), 'unsaved')
   await writeFile(path.join(repo, 'local.txt'), 'my local edit')
-  await git('add', 'local.txt')
-  await assert.rejects(applyFix(home, '7', initial), /已暂存/)
-  await git('restore', '--staged', 'local.txt')
   await git('commit', '--allow-empty', '-m', 'my work')
   await assert.rejects(applyFix(home, '7', initial), /已变化/)
   const preview = await previewFix(home, '7')
@@ -506,7 +500,11 @@ test('web application protects files added by the fix, including local ignored f
   await updateLedger(home, ledger => { ledger.bugs[8].commit = commit })
 
   await writeFile(path.join(repo, filename), 'local file')
-  assert.match((await previewFix(home, '8')).blocked, /config with spaces\.txt/)
+  const ordinary = await previewFix(home, '8')
+  assert.equal(ordinary.blocked, null)
+  const blocked = await applyFix(home, '8', ordinary)
+  assert.equal(blocked.application.status, 'failed')
+  assert.match(blocked.application.error, /config with spaces\.txt/)
   await writeFile(path.join(repo, '.git', 'info', 'exclude'), filename + '\n')
   const target = await previewFix(home, '8')
   assert.equal(target.blocked, null)
@@ -516,6 +514,73 @@ test('web application protects files added by the fix, including local ignored f
   assert.match(application.error, /config with spaces\.txt/)
   assert.equal(await readFile(path.join(repo, filename), 'utf8'), 'local file')
   assert.equal((await git(repo, 'rev-parse', 'HEAD')).stdout.trim(), target.head)
+})
+
+test('same-file local changes merge by content and keep their original staging', async t => {
+  const contents = (first, middle, last) => [first, 'one', 'two', 'three', middle, 'four', 'five', 'six', last, ''].join('\n')
+  const base = contents('first', 'middle', 'last')
+  const fixed = contents('fix', 'middle', 'last')
+  const scenarios = ['merge', 'staged conflict', 'unstaged conflict']
+  if (process.platform !== 'win32') scenarios.push('branch update rejected')
+  for (const scenario of scenarios) {
+    await t.test(scenario, async () => {
+      const home = await makeHome()
+      const repo = await makeRepo()
+      const git = async (...args) => (await execFile('git', args, { cwd: repo })).stdout
+      await writeFile(path.join(repo, 'app.js'), base)
+      await git('commit', '-am', 'prepare separate sections')
+      await configure(home, repo)
+      const fake = FAKE_AGENT.replace(
+        "'export const broken = false // ' + path.basename(directory) + suffix + '\\n'",
+        JSON.stringify(fixed)
+      )
+      await writeFile(path.join(home, 'fake-agent.mjs'), fake)
+      await tick(home, { ...quiet, fetch: async () => respond([bug(98)]) })
+
+      const staged = contents(scenario === 'staged conflict' ? 'local staged' : 'first', 'staged', 'last')
+      const unstaged = contents(scenario === 'unstaged conflict' ? 'local unstaged' : staged.split('\n')[0], 'staged', 'unstaged')
+      const targetFile = path.join(repo, 'app.js')
+      await writeFile(targetFile, staged)
+      await git('add', 'app.js')
+      await writeFile(targetFile, unstaged)
+      if (scenario === 'branch update rejected') {
+        // Git 完成文件写入后拒绝推进分支，触发反向补丁恢复暂存区和工作目录。
+        const hook = path.join(repo, '.git', 'hooks', 'reference-transaction')
+        await writeFile(hook, [
+          '#!/bin/sh',
+          'test "$1" = prepared || exit 0',
+          'while read old_oid new_oid ref; do',
+          '  test "$ref" != refs/heads/main || exit 1',
+          'done',
+          'exit 0'
+        ].join('\n') + '\n', { mode: 0o755 })
+      }
+      const target = await previewFix(home, '98')
+      assert.equal(target.blocked, null)
+      assert.equal(target.localChanges, 1)
+      const { application, conflict } = await applyFix(home, '98', target)
+      if (scenario === 'merge') {
+        assert.equal(application.status, 'applied')
+        assert.equal(await git('show', 'HEAD:app.js'), fixed)
+        assert.equal(await git('show', ':app.js'), contents('fix', 'staged', 'last'))
+        assert.equal(await readFile(targetFile, 'utf8'), contents('fix', 'staged', 'unstaged'))
+        assert.equal(await git('status', '--porcelain'), 'MM app.js\n')
+      } else {
+        if (scenario === 'branch update rejected') {
+          assert.equal(application.status, 'failed')
+          assert.match(application.error, /reference update|transaction/i)
+        } else {
+          assert.equal(application.status, 'conflict')
+          assert.equal(application.conflictSource, scenario === 'staged conflict' ? 'index' : 'worktree')
+          assert.deepEqual(conflict.files, ['app.js'])
+        }
+        assert.equal((await git('rev-parse', 'HEAD')).trim(), target.head)
+        assert.equal(await git('show', ':app.js'), staged)
+        assert.equal(await readFile(targetFile, 'utf8'), unstaged)
+      }
+      assert.equal(await git('for-each-ref', 'refs/bugfix/apply-backups'), '')
+    })
+  }
 })
 
 test('web application analyzes a temporary checkout conflict and preserves the target files', async t => {

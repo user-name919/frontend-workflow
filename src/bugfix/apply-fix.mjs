@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -29,7 +29,7 @@ async function targetFor(home, id) {
   return { repoPath: repo.path, repo: repo.name, commit: lineage[0] }
 }
 
-async function workingState(repoPath, commit) {
+async function workingState(repoPath) {
   const branch = await git(repoPath, 'branch', '--show-current')
   const head = await git(repoPath, 'rev-parse', 'HEAD')
   if (!branch) return { branch, head, blocked: '当前处于游离 HEAD，请先切换到自己的分支' }
@@ -45,20 +45,7 @@ async function workingState(repoPath, commit) {
     '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none'
   ], { cwd: repoPath })
   const changes = stdout.split('\0').filter(Boolean)
-  if (changes.some(line => line[0] !== ' ' && !line.startsWith('?? '))) {
-    return { branch, head, blocked: '目标工作目录有已暂存的改动，请先取消暂存或提交' }
-  }
-  if (changes.length) {
-    // 关闭重命名合并显示，删掉的旧路径和新增的路径都参与检查。
-    const fixPaths = await changedBy(repoPath, commit)
-    const overlaps = changes.map(line => line.slice(3)).filter(local => fixPaths.some(fixed =>
-      local === fixed || local.startsWith(fixed + '/') || fixed.startsWith(local + '/')))
-    if (overlaps.length) {
-      const shown = overlaps.slice(0, 3).join('、')
-      return { branch, head, blocked: '修复涉及本地未提交的文件：' + shown + (overlaps.length > 3 ? ' 等' : '') }
-    }
-  }
-  return { branch, head, blocked: null, localChanges: changes.length }
+  return { branch, head, blocked: null, changes }
 }
 
 async function changedBy(repoPath, commit) {
@@ -76,8 +63,8 @@ async function alreadyApplied({ repoPath, head, commit }) {
 
 export async function previewFix(home, id) {
   const target = await targetFor(home, id)
-  const working = await workingState(target.repoPath, target.commit)
-  const preview = { ...target, ...working }
+  const { changes = [], ...working } = await workingState(target.repoPath)
+  const preview = { ...target, ...working, localChanges: changes.length }
   if (!preview.blocked && await alreadyApplied(preview)) preview.blocked = '这个修复已经在目标分支上'
   const summary = await git(target.repoPath, 'show', '--format=%s', '--stat', '--no-ext-diff', target.commit)
   return { ...preview, summary: summary.slice(0, 8000) }
@@ -107,14 +94,96 @@ async function conflictSnapshot({ repoPath, branch, head, commit }, files) {
   return { branch, head, commit, files: files.slice(0, 100), diff: diff.slice(0, 20_000) }
 }
 
-async function readPickConflict(preview, repoPath) {
-  const { commit } = preview
-  const pending = await git(repoPath, 'rev-parse', '--verify', '--quiet', 'CHERRY_PICK_HEAD').catch(() => null)
-  if (pending !== commit) return
+async function readConflict(preview, repoPath, source) {
   const { stdout } = await runFile('git', ['diff', '--name-only', '--diff-filter=U', '-z'], { cwd: repoPath })
     .catch(() => ({ stdout: '' }))
   const files = stdout.split('\0').filter(Boolean)
-  if (files.length) return conflictSnapshot({ ...preview, repoPath }, files)
+  if (files.length) return { ...await conflictSnapshot({ ...preview, repoPath }, files), source }
+}
+
+async function prepareLocalMerge(preview, checkout, temporary) {
+  const { repoPath } = preview
+  const indexPath = await git(repoPath, 'rev-parse', '--git-path', 'index')
+  const indexCopy = path.join(temporary, 'local.index')
+  // stash create 只生成 Git 对象。使用索引副本来拍快照，真实暂存区无需刷新。
+  await copyFile(path.resolve(repoPath, indexPath), indexCopy)
+  const { stdout } = await runFile('git', ['stash', 'create', 'bugfix 本地改动快照'], {
+    cwd: repoPath, env: { ...process.env, GIT_INDEX_FILE: indexCopy }
+  })
+  const snapshot = stdout.trim()
+  if (!snapshot || await git(repoPath, 'rev-parse', snapshot + '^1') !== preview.head) {
+    throw new ActionError('本地改动已变化，请重新打开确认框')
+  }
+
+  // 快照第二个父提交是暂存区。两次三方合并分开还原暂存和未暂存的边界。
+  const staged = snapshot + '^2'
+  let mergedIndex, mergedFiles
+  try {
+    await git(checkout, '-c', 'rerere.enabled=false', 'cherry-pick', '--no-commit', staged)
+    mergedIndex = await git(checkout, 'write-tree')
+    await git(checkout, '-c', 'rerere.enabled=false', 'cherry-pick', '--no-commit', '-m', '2', snapshot)
+    mergedFiles = await git(checkout, 'write-tree')
+  } catch (error) {
+    const conflict = await readConflict(preview, checkout, mergedIndex ? 'worktree' : 'index')
+    if (conflict) return { conflict }
+    throw error
+  }
+  const patches = []
+  for (const [from, to, name, flags] of [
+    [staged, mergedIndex, 'index.patch', ['--cached']],
+    [snapshot, mergedFiles, 'files.patch', []]
+  ]) {
+    const file = path.join(temporary, name)
+    await git(checkout, 'diff', '--binary', '--full-index', '--no-renames', '--no-color',
+      '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '--output=' + file, from, to)
+    if ((await stat(file)).size) patches.push({ file, flags })
+  }
+  return { snapshot, patches }
+}
+
+async function updateWithLocalChanges(preview, candidate, { snapshot, patches }, backupId) {
+  const { repoPath, branch, head } = preview
+  const apply = ({ file, flags }, ...args) => git(repoPath, 'apply', '--whitespace=nowarn', ...flags, ...args, file)
+  for (const patch of patches) await apply(patch, '--check')
+  const latest = await workingState(repoPath)
+  if (latest.blocked || latest.head !== head || latest.branch !== branch) {
+    throw new ActionError(latest.blocked || '目标分支已变化，请重新打开确认框')
+  }
+  const originalIndex = await git(repoPath, 'rev-parse', snapshot + '^2^{tree}')
+  if (await git(repoPath, '--no-optional-locks', 'write-tree') !== originalIndex) {
+    throw new ActionError('暂存内容已变化，请重新打开确认框')
+  }
+  // Git 逐个更新暂存区、文件和分支引用。保留快照引用，供中断或写入失败时恢复。
+  const backup = 'refs/bugfix/apply-backups/' + backupId
+  await git(repoPath, 'update-ref', backup, snapshot)
+  const written = []
+  let inFlight
+  try {
+    for (const patch of patches) {
+      inFlight = patch
+      await apply(patch)
+      written.unshift(patch)
+      inFlight = null
+    }
+    if (await git(repoPath, 'branch', '--show-current') !== branch) {
+      throw new ActionError('目标分支已变化，请检查本地改动后重试')
+    }
+    await git(repoPath, 'update-ref', '-m', 'bugfix: apply repair', 'refs/heads/' + branch, candidate, head)
+  } catch (error) {
+    const sameHead = await git(repoPath, 'rev-parse', 'HEAD').catch(() => null) === head
+      && await git(repoPath, 'branch', '--show-current').catch(() => null) === branch
+    if (!sameHead || inFlight) {
+      throw new ActionError('应用中断。原始本地改动已保存在 ' + backup + '，请检查 git status')
+    }
+    try {
+      for (const patch of written) await apply(patch, '--reverse')
+    } catch {
+      throw new ActionError('无法完整恢复本地改动。原始快照在 ' + backup + '，请检查 git status')
+    }
+    await git(repoPath, 'update-ref', '-d', backup, snapshot).catch(() => {})
+    throw error
+  }
+  await git(repoPath, 'update-ref', '-d', backup, snapshot).catch(() => {})
 }
 
 export async function applyFix(home, id, confirmed) {
@@ -140,21 +209,35 @@ export async function applyFix(home, id, confirmed) {
       try {
         await git(checkout, '-c', 'rerere.enabled=false', 'cherry-pick', commit)
       } catch (error) {
-        conflict = await readPickConflict(preview, checkout)
+        conflict = await readConflict(preview, checkout, 'branch')
         if (!conflict) throw error
       }
-      if (conflict) {
-        Object.assign(application, { status: 'conflict', files: conflict.files, analysisStatus: 'pending', targetUntouched: true })
-      } else {
+      if (!conflict) {
         const candidate = await git(checkout, 'rev-parse', 'HEAD')
-        const latest = await workingState(repoPath, candidate)
+        const latest = await workingState(repoPath)
         if (latest.head !== head || latest.branch !== branch) throw new ActionError('目标分支已变化，请重新打开确认框')
         if (latest.blocked) throw new ActionError(latest.blocked)
 
-        // 快进只应用生成的单条提交，Git 会在更新文件时再次保护本地改动和忽略文件。
-        await git(repoPath, 'merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', candidate)
-        Object.assign(application, { status: 'applied', newCommit: candidate })
+        const tracked = latest.changes.filter(line => !line.startsWith('?? '))
+        const fixPaths = tracked.length ? await changedBy(repoPath, candidate) : []
+        const mergeLocal = tracked.some(line => {
+          const local = line.slice(3)
+          return line[0] !== ' ' || fixPaths.some(fixed =>
+            fixed === local || fixed.startsWith(local + '/') || local.startsWith(fixed + '/'))
+        })
+        if (mergeLocal) {
+          const merged = await prepareLocalMerge(preview, checkout, temporary)
+          conflict = merged.conflict
+          if (!conflict) await updateWithLocalChanges(preview, candidate, merged, application.id)
+        } else {
+          // 常见路径直接快进。Git 在更新工作目录时会检查未跟踪和忽略文件。
+          await git(repoPath, 'merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', candidate)
+        }
+        if (!conflict) Object.assign(application, { status: 'applied', newCommit: candidate })
       }
+      if (conflict) Object.assign(application, {
+        status: 'conflict', files: conflict.files, conflictSource: conflict.source, analysisStatus: 'pending', targetUntouched: true
+      })
     } catch (error) {
       application.status = 'failed'
       application.error = error instanceof ActionError ? error.message
