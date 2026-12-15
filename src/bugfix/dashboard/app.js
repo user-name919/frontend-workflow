@@ -211,6 +211,7 @@ function renderApplication(detail, result) {
   section.append(heading)
   if (result.newCommit) section.append(node('p', result.newCommit, 'code'))
   if (result.rolledBack) section.append(node('p', '已撤销本次应用，目标分支保持原状'))
+  if (result.targetUntouched) section.append(node('p', '临时工作区检测到冲突，目标分支和本地文件保持原状'))
   if (result.error) section.append(node('p', result.error, 'error'))
   if (result.files?.length) {
     const list = node('ul')
@@ -613,6 +614,9 @@ async function openApply(id) {
   applyTarget = { id, target }
   $('apply-target').textContent = target.repoPath + ' · ' + (target.branch || '游离 HEAD')
   $('apply-summary').textContent = target.commit + '\n\n' + target.summary
+  $('apply-local-changes').hidden = !target.localChanges || Boolean(target.blocked)
+  $('apply-local-changes').textContent = target.localChanges
+    ? '有 ' + target.localChanges + ' 个本地文件可保留。' : ''
   $('confirm-apply').hidden = Boolean(target.blocked)
   $('apply-error').textContent = target.blocked || ''
   $('apply-dialog').showModal()

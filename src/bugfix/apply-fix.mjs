@@ -29,7 +29,7 @@ async function targetFor(home, id) {
   return { repoPath: repo.path, repo: repo.name, commit: lineage[0] }
 }
 
-async function workingState(repoPath) {
+async function workingState(repoPath, commit) {
   const branch = await git(repoPath, 'branch', '--show-current')
   const head = await git(repoPath, 'rev-parse', 'HEAD')
   if (!branch) return { branch, head, blocked: '当前处于游离 HEAD，请先切换到自己的分支' }
@@ -41,8 +41,31 @@ async function workingState(repoPath) {
       return { branch, head, blocked: '目标仓库已有正在进行的 Git 操作，请先处理' }
     }
   }
-  const dirty = await git(repoPath, 'status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none')
-  return { branch, head, blocked: dirty ? '目标工作目录有未提交改动，请先保存或提交' : null }
+  const { stdout } = await runFile('git', [
+    '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none'
+  ], { cwd: repoPath })
+  const changes = stdout.split('\0').filter(Boolean)
+  if (changes.some(line => line[0] !== ' ' && !line.startsWith('?? '))) {
+    return { branch, head, blocked: '目标工作目录有已暂存的改动，请先取消暂存或提交' }
+  }
+  if (changes.length) {
+    // 关闭重命名合并显示，删掉的旧路径和新增的路径都参与检查。
+    const fixPaths = await changedBy(repoPath, commit)
+    const overlaps = changes.map(line => line.slice(3)).filter(local => fixPaths.some(fixed =>
+      local === fixed || local.startsWith(fixed + '/') || fixed.startsWith(local + '/')))
+    if (overlaps.length) {
+      const shown = overlaps.slice(0, 3).join('、')
+      return { branch, head, blocked: '修复涉及本地未提交的文件：' + shown + (overlaps.length > 3 ? ' 等' : '') }
+    }
+  }
+  return { branch, head, blocked: null, localChanges: changes.length }
+}
+
+async function changedBy(repoPath, commit) {
+  const { stdout } = await runFile('git', [
+    'diff-tree', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', commit
+  ], { cwd: repoPath })
+  return stdout.split('\0').filter(Boolean)
 }
 
 async function alreadyApplied({ repoPath, head, commit }) {
@@ -53,7 +76,7 @@ async function alreadyApplied({ repoPath, head, commit }) {
 
 export async function previewFix(home, id) {
   const target = await targetFor(home, id)
-  const working = await workingState(target.repoPath)
+  const working = await workingState(target.repoPath, target.commit)
   const preview = { ...target, ...working }
   if (!preview.blocked && await alreadyApplied(preview)) preview.blocked = '这个修复已经在目标分支上'
   const summary = await git(target.repoPath, 'show', '--format=%s', '--stat', '--no-ext-diff', target.commit)
@@ -84,26 +107,14 @@ async function conflictSnapshot({ repoPath, branch, head, commit }, files) {
   return { branch, head, commit, files: files.slice(0, 100), diff: diff.slice(0, 20_000) }
 }
 
-async function recoverApplication(preview, application, error) {
-  const { repoPath, commit } = preview
-  application.status = 'failed'
-  application.error = 'Git 应用失败：' + String(error.stderr || error.message).trim().slice(0, 1200)
-  // 只回退本次 cherry-pick，避免结束用户发起的其他操作。
+async function readPickConflict(preview, repoPath) {
+  const { commit } = preview
   const pending = await git(repoPath, 'rev-parse', '--verify', '--quiet', 'CHERRY_PICK_HEAD').catch(() => null)
-  if (pending !== commit) return undefined
+  if (pending !== commit) return
   const { stdout } = await runFile('git', ['diff', '--name-only', '--diff-filter=U', '-z'], { cwd: repoPath })
     .catch(() => ({ stdout: '' }))
   const files = stdout.split('\0').filter(Boolean)
-  const conflict = files.length ? await conflictSnapshot(preview, files) : undefined
-  application.rolledBack = await git(repoPath, 'cherry-pick', '--abort').then(() => true, () => false)
-  if (conflict) {
-    application.status = 'conflict'
-    application.files = conflict.files
-    application.analysisStatus = 'pending'
-    delete application.error
-  }
-  if (!application.rolledBack) application.error = 'Git 无法撤销本次应用，请检查目标仓库的 git status'
-  return conflict
+  if (files.length) return conflictSnapshot({ ...preview, repoPath }, files)
 }
 
 export async function applyFix(home, id, confirmed) {
@@ -119,14 +130,41 @@ export async function applyFix(home, id, confirmed) {
     const { repoPath, repo, branch, head, commit } = preview
     const application = { id: randomUUID(), repo, repoPath, branch, head, commit, status: 'applying', timestamp: new Date().toISOString() }
     await logApplication(home, id, application)
+    let temporary
     let conflict
     try {
-      await git(repoPath, '-c', 'rerere.enabled=false', 'cherry-pick', commit)
-      application.status = 'applied'
+      // 先用目标 HEAD 在独立目录生成提交。补丁冲突发生在这里，可以直接读取冲突片段。
+      temporary = await mkdtemp(path.join(os.tmpdir(), 'bugfix-apply-'))
+      const checkout = path.join(temporary, 'checkout')
+      await git(repoPath, '-c', `core.hooksPath=${temporary}`, 'worktree', 'add', '--detach', checkout, head)
+      try {
+        await git(checkout, '-c', 'rerere.enabled=false', 'cherry-pick', commit)
+      } catch (error) {
+        conflict = await readPickConflict(preview, checkout)
+        if (!conflict) throw error
+      }
+      if (conflict) {
+        Object.assign(application, { status: 'conflict', files: conflict.files, analysisStatus: 'pending', targetUntouched: true })
+      } else {
+        const candidate = await git(checkout, 'rev-parse', 'HEAD')
+        const latest = await workingState(repoPath, candidate)
+        if (latest.head !== head || latest.branch !== branch) throw new ActionError('目标分支已变化，请重新打开确认框')
+        if (latest.blocked) throw new ActionError(latest.blocked)
+
+        // 快进只应用生成的单条提交，Git 会在更新文件时再次保护本地改动和忽略文件。
+        await git(repoPath, 'merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', candidate)
+        Object.assign(application, { status: 'applied', newCommit: candidate })
+      }
     } catch (error) {
-      conflict = await recoverApplication(preview, application, error)
+      application.status = 'failed'
+      application.error = error instanceof ActionError ? error.message
+        : 'Git 应用失败：' + String(error.stderr || error.message).trim().slice(0, 1200)
+    } finally {
+      if (temporary) {
+        await git(repoPath, 'worktree', 'remove', '--force', path.join(temporary, 'checkout')).catch(() => {})
+        await rm(temporary, { recursive: true, force: true }).catch(error => console.warn(error.message))
+      }
     }
-    if (application.status === 'applied') application.newCommit = await git(repoPath, 'rev-parse', 'HEAD').catch(() => null)
     await logApplication(home, id, application)
     return { application, conflict }
   })

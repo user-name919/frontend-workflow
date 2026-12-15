@@ -17,7 +17,7 @@ import { listRuns, readRun, readRunLog } from './runs.mjs'
 import { installRuntime, schedulerRunning } from './scheduler.mjs'
 
 const HOST = '127.0.0.1'
-const DASHBOARD_PROTOCOL = 3
+const DASHBOARD_PROTOCOL = 4
 const sessionFile = home => path.join(home, 'dashboard.json')
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],

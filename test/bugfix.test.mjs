@@ -14,7 +14,7 @@ import { startDashboardServer, showWeb } from '../src/bugfix/dashboard.mjs'
 import { bugDir, loadConfig, updateConfig } from '../src/bugfix/config.mjs'
 import { fetchActiveBugs } from '../src/bugfix/fetch.mjs'
 import { chooseFolder } from '../src/bugfix/folder-picker.mjs'
-import { loadLedger, mergeFetched } from '../src/bugfix/ledger.mjs'
+import { loadLedger, mergeFetched, updateLedger } from '../src/bugfix/ledger.mjs'
 import { drainQueue, tick } from '../src/bugfix/poll.mjs'
 import { buildPlist, buildSchtasksArgs, installRuntime } from '../src/bugfix/scheduler.mjs'
 
@@ -455,28 +455,70 @@ test('showWeb replaces an idle service whose API predates folder selection', asy
   assert.equal(await showWeb(home, { open: false }), upgraded)
 })
 
-test('applying a fix rejects dirty and stale targets, applies a single commit, and rejects duplicate application', async () => {
+test('applying a fix preserves unrelated local files and blocks staged, overlapping and stale changes', async () => {
   const home = await makeHome()
   const repo = await makeRepo()
   await configure(home, repo)
+  const git = (...args) => execFile('git', args, { cwd: repo })
+  await writeFile(path.join(repo, 'local.txt'), 'base')
+  await git('add', 'local.txt')
+  await git('commit', '-m', 'track a separate file')
   await tick(home, { ...quiet, fetch: async () => respond([bug(7)]) })
   const initial = await previewFix(home, '7')
   assert.equal(initial.blocked, null)
+  await writeFile(path.join(repo, 'app.js'), 'my local edit')
+  await assert.rejects(applyFix(home, '7', initial), /修复涉及本地未提交的文件：app\.js/)
+  await writeFile(path.join(repo, 'app.js'), 'export const broken = true\n')
   await writeFile(path.join(repo, 'dirty.txt'), 'unsaved')
-  await assert.rejects(applyFix(home, '7', initial), /未提交改动/)
-  const git = (...args) => execFile('git', args, { cwd: repo })
-  await git('add', 'dirty.txt')
-  await git('commit', '-m', 'my work')
+  await writeFile(path.join(repo, 'local.txt'), 'my local edit')
+  await git('add', 'local.txt')
+  await assert.rejects(applyFix(home, '7', initial), /已暂存/)
+  await git('restore', '--staged', 'local.txt')
+  await git('commit', '--allow-empty', '-m', 'my work')
   await assert.rejects(applyFix(home, '7', initial), /已变化/)
   const preview = await previewFix(home, '7')
+  assert.equal(preview.blocked, null)
+  assert.equal(preview.localChanges, 2)
+  const beforeApply = (await git('status', '--porcelain')).stdout
   const { application } = await applyFix(home, '7', preview)
   assert.equal(application.status, 'applied')
+  assert.equal((await git('rev-parse', 'HEAD^')).stdout.trim(), preview.head)
+  assert.equal((await git('status', '--porcelain')).stdout, beforeApply)
+  assert.equal(await readFile(path.join(repo, 'dirty.txt'), 'utf8'), 'unsaved')
+  assert.equal(await readFile(path.join(repo, 'local.txt'), 'utf8'), 'my local edit')
   assert.match(await readFile(path.join(repo, 'app.js'), 'utf8'), /broken = false/)
   assert.match((await previewFix(home, '7')).blocked, /已经在目标分支/)
   assert.equal((await loadLedger(home)).bugs[7].applications.at(-1).newCommit, application.newCommit)
 })
 
-test('web application reports a real conflict, rolls it back, then publishes advisory analysis', async t => {
+test('web application protects files added by the fix, including local ignored files', async () => {
+  const home = await makeHome()
+  const repo = await makeRepo()
+  await configure(home, repo)
+  await tick(home, { ...quiet, fetch: async () => respond([bug(8)]) })
+  const fixCheckout = path.join(home, 'worktrees', 'app')
+  const git = (cwd, ...args) => execFile('git', args, { cwd })
+  const filename = 'config with spaces.txt'
+  await writeFile(path.join(fixCheckout, filename), 'auto fix')
+  await git(fixCheckout, 'add', filename)
+  await git(fixCheckout, 'commit', '-m', 'add a file')
+  const commit = (await git(fixCheckout, 'rev-parse', 'HEAD')).stdout.trim()
+  await updateLedger(home, ledger => { ledger.bugs[8].commit = commit })
+
+  await writeFile(path.join(repo, filename), 'local file')
+  assert.match((await previewFix(home, '8')).blocked, /config with spaces\.txt/)
+  await writeFile(path.join(repo, '.git', 'info', 'exclude'), filename + '\n')
+  const target = await previewFix(home, '8')
+  assert.equal(target.blocked, null)
+  const { application, conflict } = await applyFix(home, '8', target)
+  assert.equal(conflict, undefined)
+  assert.equal(application.status, 'failed')
+  assert.match(application.error, /config with spaces\.txt/)
+  assert.equal(await readFile(path.join(repo, filename), 'utf8'), 'local file')
+  assert.equal((await git(repo, 'rev-parse', 'HEAD')).stdout.trim(), target.head)
+})
+
+test('web application analyzes a temporary checkout conflict and preserves the target files', async t => {
   const home = await makeHome()
   const repo = await makeRepo()
   await configure(home, repo)
@@ -484,6 +526,7 @@ test('web application reports a real conflict, rolls it back, then publishes adv
   const git = async (...args) => (await execFile('git', args, { cwd: repo })).stdout.trim()
   await writeFile(path.join(repo, 'app.js'), 'export const broken = "my change"\n')
   await git('commit', '-am', 'my change')
+  await writeFile(path.join(repo, 'notes.txt'), 'keep these notes')
   let resumeAnalysis
   const analyze = conflict => new Promise(resolve => {
     resumeAnalysis = () => resolve(conflict.diff.includes('my change') && conflict.diff.includes('BUG-9') ? '双方改了同一行' : '')
@@ -496,10 +539,11 @@ test('web application reports a real conflict, rolls it back, then publishes adv
   const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(target) })
   assert.equal(response.status, 200)
   const { application } = await response.json()
-  assert.deepEqual([application.status, application.rolledBack, application.files, application.analysisStatus],
+  assert.deepEqual([application.status, application.targetUntouched, application.files, application.analysisStatus],
     ['conflict', true, ['app.js'], 'pending'])
   assert.equal(await git('rev-parse', 'HEAD'), target.head)
-  assert.equal(await git('status', '--porcelain'), '')
+  assert.equal(await git('status', '--porcelain'), '?? notes.txt')
+  assert.equal(await readFile(path.join(repo, 'notes.txt'), 'utf8'), 'keep these notes')
   resumeAnalysis()
   const readState = async () => (await (await fetch(address + '/api/state', { headers })).json()).bugs[0].application
   let final
