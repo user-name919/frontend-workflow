@@ -102,8 +102,14 @@
   <dialog id="repo-dialog" aria-labelledby="repo-title">
     <form id="repo-form">
       <h2 id="repo-title">登记产品仓库</h2>
-      <label>产品编号<input name="product" required inputmode="numeric" pattern="[0-9]+"></label>
-      <label>仓库绝对路径<input name="repoPath" required placeholder="/Users/me/project"></label>
+      <label for="repo-product" class="repo-label">产品编号 <span class="required" aria-hidden="true">必填</span></label>
+      <input id="repo-product" name="product" required inputmode="numeric" pattern="[0-9]+" aria-describedby="repo-mapping">
+      <p id="repo-mapping" class="repo-mapping" aria-live="polite" hidden></p>
+      <label for="repo-path" class="repo-label">仓库绝对路径 <span class="required" aria-hidden="true">必填</span></label>
+      <div class="repo-path-field">
+        <input id="repo-path" name="repoPath" required placeholder="/Users/me/project">
+        <button id="repo-pick-folder" type="button"><svg aria-hidden="true"><use href="#i-folder"/></svg><span id="repo-pick-label">选择文件夹</span></button>
+      </div>
       <label>基准分支<input name="base" placeholder="默认使用仓库的当前分支"></label>
       <label>仓库名称<input name="name" placeholder="默认使用目录名"></label>
       <label>模块说明<input name="modules"></label>

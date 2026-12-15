@@ -9,12 +9,14 @@ import path from 'node:path'
 import { bugDir, loadConfig, paths, readJson, resolveHome, writeJson } from './config.mjs'
 import { ActionError, changeBug, registerRepo, setPaused } from './control.mjs'
 import { analyzeConflict, applyFix, fixDiff, previewFix } from './apply-fix.mjs'
+import { chooseFolder } from './folder-picker.mjs'
 import { loadLedger } from './ledger.mjs'
 import { lockHolder, withLock } from './lock.mjs'
 import { drainQueue, tick } from './poll.mjs'
 import { installRuntime, schedulerRunning } from './scheduler.mjs'
 
 const HOST = '127.0.0.1'
+const DASHBOARD_PROTOCOL = 2
 const sessionFile = home => path.join(home, 'dashboard.json')
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -61,9 +63,10 @@ async function snapshot(home, scheduler) {
   }
 }
 
-export async function startDashboardServer(home, { scheduler = schedulerRunning, poll = tick, analyze } = {}) {
+export async function startDashboardServer(home, { scheduler = schedulerRunning, poll = tick, analyze, pickFolder = chooseFolder } = {}) {
   const token = randomBytes(32).toString('hex')
   let address
+  let pickerOpen = false
   const log = line => console.log(`${new Date().toISOString()} ${line}`)
   function requestPoll(forceQuery) {
     // 查询锁合并同一时间的请求。Agent 在运行时，查询仍可以继续拉单和入队。
@@ -92,7 +95,7 @@ export async function startDashboardServer(home, { scheduler = schedulerRunning,
       if (req.headers['x-dashboard-token'] !== token || (req.method === 'POST' && req.headers.origin !== address)) {
         return send(403, { error: '会话已失效，请重新运行 bugfix showWeb' })
       }
-      if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { ok: true })
+      if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { ok: true, protocol: DASHBOARD_PROTOCOL })
       if (req.method === 'GET' && url.pathname === '/api/state') return send(200, await snapshot(home, scheduler))
       const match = /^\/api\/bugs\/(\d+)(?:\/(retry|ignore|unignore|apply|diff))?$/.exec(url.pathname)
       if (match?.[2] === 'diff' && req.method === 'GET') return send(200, { diff: await fixDiff(home, match[1]) })
@@ -130,6 +133,16 @@ export async function startDashboardServer(home, { scheduler = schedulerRunning,
         await changeBug(home, match[1], match[2], hint)
         if (match[2] === 'retry' || match[2] === 'unignore') requestDrain()
         return send(200, { message: { retry: '已加入重试队列', ignore: '已忽略', unignore: '已撤销忽略' }[match[2]] })
+      }
+      if (req.method === 'POST' && url.pathname === '/api/repositories/pick-folder') {
+        await body(req)
+        if (pickerOpen) throw new ActionError('已有文件夹对话框，请先完成选择')
+        pickerOpen = true
+        try {
+          return send(200, { repoPath: await pickFolder() })
+        } finally {
+          pickerOpen = false
+        }
       }
       if (req.method === 'POST' && url.pathname === '/api/repositories') {
         const form = await body(req)
@@ -171,7 +184,7 @@ async function liveSession(home) {
     const response = await fetch(`${session.address}/api/health`, {
       headers: { 'x-dashboard-token': session.token }, signal: AbortSignal.timeout(500)
     })
-    return response.ok ? session : null
+    return response.ok ? { ...session, protocol: (await response.json()).protocol } : null
   } catch {
     return null
   }
@@ -179,11 +192,21 @@ async function liveSession(home) {
 
 export async function showWeb(home, { open = true, runtimeInstalled = false } = {}) {
   const session = await withLock(`${sessionFile(home)}.lock`, async () => {
+    let current = await liveSession(home)
+    const locations = paths(home)
+    if (current && current.protocol !== DASHBOARD_PROTOCOL) {
+      // 静态资源会重新加载，旧进程的接口仍留在内存里。空闲时一起更新服务。
+      const owners = await Promise.all([lockHolder(locations.lock), lockHolder(locations.queryLock)])
+      if (owners.includes(current.pid)) throw new Error('旧版面板正在处理 Bug，请等本轮结束后重新运行 bugfix showWeb')
+    }
     // 复用服务时也更新静态页面，让重新打开面板能看到本次安装的界面。
     if (!runtimeInstalled) await installRuntime(home)
-    let current = await liveSession(home)
-    if (current) return current
-    const locations = paths(home)
+    if (current?.protocol === DASHBOARD_PROTOCOL) return current
+    if (Number.isSafeInteger(current?.pid) && current.pid > 0) {
+      try { process.kill(current.pid) } catch (error) {
+        if (error.code !== 'ESRCH') throw error
+      }
+    }
     await mkdir(locations.logs, { recursive: true })
     await rm(sessionFile(home), { force: true })
     const child = spawn(process.execPath, [path.join(locations.runtime, 'dashboard.mjs')], {
@@ -197,7 +220,7 @@ export async function showWeb(home, { open = true, runtimeInstalled = false } = 
     for (let attempt = 0; attempt < 50; attempt += 1) {
       if (failure) throw failure
       current = await liveSession(home)
-      if (current) return current
+      if (current?.protocol === DASHBOARD_PROTOCOL) return current
       await delay(100)
     }
     child.kill()

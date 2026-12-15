@@ -16,6 +16,7 @@ const filters = {
 let snapshot, selected, detailKey, repoBug, hintBug, connected, applyTarget
 let refreshing = false
 let filter = 'all'
+let repoFormVersion = 0
 
 async function api(url, body) {
   const options = { headers: { 'x-dashboard-token': token || '' } }
@@ -271,12 +272,46 @@ function bugAction(id, name, data = {}) {
 
 function openRepo(bug) {
   repoBug = bug
+  repoFormVersion += 1
   const form = $('repo-form')
   form.reset()
   form.elements.product.value = bug?.productId || ''
-  form.elements.retry.hidden = !retryable.includes(bug?.status)
+  updateRepoTarget()
   $('repo-error').textContent = ''
   $('repo-dialog').showModal()
+}
+
+function updateRepoTarget() {
+  const product = $('repo-product').value
+  const source = repoBug && String(repoBug.productId)
+  const sameProduct = source === product
+  const retry = $('repo-form').elements.retry
+  retry.hidden = !sameProduct || !retryable.includes(repoBug.status)
+  const mapping = $('repo-mapping')
+  mapping.hidden = !/^\d+$/.test(product)
+  if (!mapping.hidden) {
+    const count = snapshot.products[product]?.length || 0
+    const description = count ? '产品 ' + product + ' 已登记 ' + count + ' 个仓库' : '将为产品 ' + product + ' 登记仓库'
+    mapping.textContent = source && !sameProduct ? description + '。原 Bug 仍属于产品 ' + source + '。' : description + '。'
+  }
+}
+
+async function pickRepoFolder() {
+  const version = repoFormVersion
+  const button = $('repo-pick-folder')
+  const label = $('repo-pick-label')
+  button.disabled = true
+  label.textContent = '选择中…'
+  $('repo-error').textContent = ''
+  try {
+    const { repoPath } = await api('/api/repositories/pick-folder', {})
+    if (repoPath && version === repoFormVersion && $('repo-dialog').open) $('repo-path').value = repoPath
+  } catch (error) {
+    if (version === repoFormVersion && $('repo-dialog').open) $('repo-error').textContent = error.message
+  } finally {
+    button.disabled = false
+    label.textContent = '选择文件夹'
+  }
 }
 
 async function openApply(id) {
@@ -298,7 +333,7 @@ async function openDiff(id) {
 function onSubmit(form, errorId, handler) {
   form.addEventListener('submit', async event => {
     event.preventDefault()
-    const buttons = Array.from(form.querySelectorAll('button'))
+    const buttons = Array.from(form.querySelectorAll('button:not(:disabled)'))
     const dialog = form.closest('dialog')
     $(errorId).textContent = ''
     buttons.forEach(button => { button.disabled = true })
@@ -311,6 +346,8 @@ function onSubmit(form, errorId, handler) {
 }
 
 $('repo').addEventListener('click', () => openRepo())
+$('repo-product').addEventListener('input', updateRepoTarget)
+$('repo-pick-folder').addEventListener('click', pickRepoFolder)
 $('pause').addEventListener('click', () => perform('/api/pause', { paused: !snapshot.paused }).catch(error => notice(error.message, true)))
 $('poll').addEventListener('click', () => perform('/api/poll', {}).catch(error => notice(error.message, true)))
 $('search').addEventListener('input', renderSelection)

@@ -129,6 +129,12 @@ dialog label { display: grid; gap: 5px; margin-bottom: 11px; color: var(--muted)
 dialog :is(input, textarea) { width: 100%; border: 1px solid #cbd6ce; background: #fff; color: #202624; border-radius: 5px; padding: 8px; font: inherit; }
 dialog p { margin: 8px 0; overflow-wrap: anywhere; }
 dialog .actions { justify-content: flex-end; margin-top: 16px; }
+.repo-label { display: flex; align-items: baseline; gap: 7px; margin: 0 0 5px; }
+.required { color: #9a4529; font-size: 11px; font-weight: 600; }
+.repo-mapping { font-size: 12px; color: var(--muted); }
+.repo-path-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-bottom: 11px; }
+.repo-path-field input { min-width: 0; }
+.repo-path-field button { width: 115px; white-space: nowrap; }
 .wide { width: min(840px, calc(100vw - 26px)); }
 .wide pre { max-height: min(63vh, 580px); }
 

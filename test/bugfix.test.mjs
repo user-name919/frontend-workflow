@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFile as execFileCallback } from 'node:child_process'
+import { execFile as execFileCallback, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { access, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,10 +8,11 @@ import test from 'node:test'
 import { promisify } from 'node:util'
 import { runBugfixCli } from '../src/bugfix/cli.mjs'
 import { applyFix, previewFix } from '../src/bugfix/apply-fix.mjs'
-import { changeBug, setPaused } from '../src/bugfix/control.mjs'
+import { changeBug, registerRepo, setPaused } from '../src/bugfix/control.mjs'
 import { startDashboardServer, showWeb } from '../src/bugfix/dashboard.mjs'
 import { bugDir, loadConfig, updateConfig } from '../src/bugfix/config.mjs'
 import { fetchActiveBugs } from '../src/bugfix/fetch.mjs'
+import { chooseFolder } from '../src/bugfix/folder-picker.mjs'
 import { loadLedger, mergeFetched } from '../src/bugfix/ledger.mjs'
 import { drainQueue, tick } from '../src/bugfix/poll.mjs'
 import { buildPlist, buildSchtasksArgs, installRuntime } from '../src/bugfix/scheduler.mjs'
@@ -287,9 +289,42 @@ test('retry keeps the previous report and sends the dashboard hint to the next a
   assert.equal((await loadLedger(home)).bugs[6].rounds, 2)
 })
 
-test('dashboard session protects local data and writes, and serves the page', async t => {
+test('repository registration updates the same mapping, appends a second repository, and keeps products separate', async () => {
   const home = await makeHome()
-  const { address, token, server } = await startDashboardServer(home, { scheduler: async () => false })
+  const repoPath = await makeRepo()
+  await registerRepo(home, { product: '129', repoPath, name: 'first', modules: 'old' })
+  await registerRepo(home, { product: '130', repoPath, name: 'first', modules: 'other product' })
+  await registerRepo(home, { product: '129', repoPath, name: 'first', modules: 'updated' })
+  await registerRepo(home, { product: '129', repoPath: await makeRepo(), name: 'second' })
+  const { products } = await loadConfig(home)
+  assert.deepEqual(products[129].map(({ name, modules }) => [name, modules]), [['first', 'updated'], ['second', '']])
+  assert.deepEqual(products[130].map(({ name, modules }) => [name, modules]), [['first', 'other product']])
+})
+
+test('native folder selectors preserve spaces and Chinese paths and return null on cancel', async () => {
+  const macFolder = '/Users/test/业务 仓库/'
+  assert.equal(await chooseFolder('darwin', async file => {
+    assert.equal(file, '/usr/bin/osascript')
+    return { stdout: macFolder + '\n' }
+  }), macFolder)
+  const windowsFolder = String.raw`C:\项目\业务 仓库`
+  assert.equal(await chooseFolder('win32', async (file, args) => {
+    assert.equal(file, 'powershell.exe')
+    assert.match(Buffer.from(args.at(-1), 'base64').toString('utf16le'), /FolderBrowserDialog/)
+    return { stdout: windowsFolder + '\r\n' }
+  }), windowsFolder)
+  assert.equal(await chooseFolder('darwin', async () => ({ stdout: '\n' })), null)
+  await assert.rejects(chooseFolder('linux'), /手动填写/)
+})
+
+test('dashboard session protects local data, writes, and the native folder picker', async t => {
+  const home = await makeHome()
+  const repoPath = await makeRepo()
+  let selections = 0
+  const { address, token, server } = await startDashboardServer(home, {
+    scheduler: async () => false,
+    pickFolder: async () => selections++ === 0 ? repoPath : null
+  })
   t.after(() => { server.close(); server.closeAllConnections() })
   const headers = { 'x-dashboard-token': token, 'content-type': 'application/json' }
   const pause = origin => fetch(address + '/api/pause', {
@@ -303,6 +338,13 @@ test('dashboard session protects local data and writes, and serves the page', as
   assert.equal(state.paused, true)
   assert.equal(state.configured, false)
   assert.equal(Object.hasOwn(state, 'api'), false)
+  const picker = origin => fetch(address + '/api/repositories/pick-folder', {
+    method: 'POST', headers: { ...headers, origin }, body: '{}'
+  })
+  assert.equal((await picker('http://example.com')).status, 403)
+  assert.deepEqual(await (await picker(address)).json(), { repoPath })
+  assert.deepEqual(await (await picker(address)).json(), { repoPath: null })
+  assert.deepEqual((await loadConfig(home)).products, {})
 })
 
 test('showWeb starts a detached service and reuses its URL', async t => {
@@ -313,6 +355,25 @@ test('showWeb starts a detached service and reuses its URL', async t => {
   const messages = []
   await runBugfixCli(['showWeb'], { home, launch: false, stdout: value => messages.push(value) })
   assert.deepEqual(messages, [url])
+})
+
+test('showWeb replaces an idle service whose API predates folder selection', async t => {
+  const home = await makeHome()
+  const old = spawn(process.execPath, ['-e', `
+    const http = require('node:http')
+    const server = http.createServer((request, response) => response.end('{"ok":true}'))
+    server.listen(0, '127.0.0.1', () => console.log(server.address().port))
+  `])
+  t.after(() => old.kill())
+  const [port] = await once(old.stdout, 'data')
+  const file = path.join(home, 'dashboard.json')
+  await writeFile(file, JSON.stringify({ address: 'http://127.0.0.1:' + String(port).trim(), token: 'test', pid: old.pid }))
+  const upgraded = await showWeb(home, { open: false })
+  const session = JSON.parse(await readFile(file, 'utf8'))
+  t.after(() => process.kill(session.pid))
+  assert.notEqual(session.pid, old.pid)
+  assert.match(upgraded, /^http:\/\/127\.0\.0\.1:\d+\/#/)
+  assert.equal(await showWeb(home, { open: false }), upgraded)
 })
 
 test('applying a fix rejects dirty and stale targets, applies a single commit, and rejects duplicate application', async () => {
