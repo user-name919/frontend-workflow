@@ -6,10 +6,12 @@ import path from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 import { runBugfixCli } from '../src/bugfix/cli.mjs'
+import { changeBug, setPaused } from '../src/bugfix/control.mjs'
+import { startDashboardServer, showWeb } from '../src/bugfix/dashboard.mjs'
 import { bugDir, loadConfig, updateConfig } from '../src/bugfix/config.mjs'
 import { fetchActiveBugs } from '../src/bugfix/fetch.mjs'
 import { loadLedger, mergeFetched } from '../src/bugfix/ledger.mjs'
-import { tick } from '../src/bugfix/poll.mjs'
+import { drainQueue, tick } from '../src/bugfix/poll.mjs'
 import { buildPlist, buildSchtasksArgs, installRuntime } from '../src/bugfix/scheduler.mjs'
 
 const execFile = promisify(execFileCallback)
@@ -49,7 +51,8 @@ if (context.mode === 'notify') {
   const repo = context.candidates[0]
   const command = context.prepareWorktree.replace('<repo-name>', repo.name).split(' ')
   const worktree = JSON.parse(execFileSync(command[0], command.slice(1), { encoding: 'utf8' })).path
-  writeFileSync(path.join(worktree, 'app.js'), 'export const broken = false // ' + path.basename(directory) + '\\n')
+  const suffix = context.round > 1 ? ' round ' + context.round : ''
+  writeFileSync(path.join(worktree, 'app.js'), 'export const broken = false // ' + path.basename(directory) + suffix + '\\n')
   execFileSync('git', ['commit', '-am', 'fix(bug): repair'], { cwd: worktree })
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree, encoding: 'utf8' }).trim()
   writeFileSync(context.reportFile, '已修复')
@@ -251,4 +254,62 @@ test('scheduler definitions for macOS and Windows carry the interval and script'
   assert.match(plist, /<string>\/home\/a&amp;b\/poll\.mjs<\/string>/)
   assert.deepEqual(buildSchtasksArgs({ node: 'C:\\node.exe', script: 'C:\\x\\poll.mjs', minutes: 5 }),
     ['/Create', '/F', '/SC', 'MINUTE', '/MO', '5', '/TN', 'FrontendWorkFlowBugfix', '/TR', '"C:\\node.exe" "C:\\x\\poll.mjs"'])
+})
+
+test('pause stops scheduled queries and task claims, manual queries still enqueue, and ignored bugs stay ignored', async () => {
+  const home = await makeHome()
+  await configure(home)
+  await setPaused(home, true)
+  let queries = 0
+  const fetch = async () => respond([bug(8, { updatedAt: String(++queries) })])
+  assert.equal((await tick(home, { ...quiet, fetch })).state, 'paused')
+  assert.equal(queries, 0)
+  assert.equal((await tick(home, { ...quiet, fetch, forceQuery: true })).state, 'paused')
+  assert.equal((await loadLedger(home)).bugs[8].status, 'QUEUED')
+  await changeBug(home, '8', 'ignore')
+  await tick(home, { ...quiet, fetch, forceQuery: true })
+  assert.equal((await loadLedger(home)).bugs[8].status, 'IGNORED')
+  await changeBug(home, '8', 'unignore')
+  assert.equal((await loadLedger(home)).bugs[8].status, 'QUEUED')
+})
+
+test('retry keeps the previous report and sends the dashboard hint to the next agent', async () => {
+  const home = await makeHome()
+  await configure(home, await makeRepo())
+  await tick(home, { ...quiet, fetch: async () => respond([bug(6)]) })
+  await changeBug(home, '6', 'retry', '从测试首页进入')
+  await drainQueue(home, quiet)
+  const directory = bugDir(home, 6)
+  const context = JSON.parse(await readFile(path.join(directory, 'context.json'), 'utf8'))
+  assert.equal(context.retryHint, '从测试首页进入')
+  assert.equal(await readFile(path.join(directory, 'round-1-report.md'), 'utf8'), '已修复')
+  assert.equal((await loadLedger(home)).bugs[6].rounds, 2)
+})
+
+test('dashboard session protects local data and writes, and serves the page', async t => {
+  const home = await makeHome()
+  const { address, token, server } = await startDashboardServer(home, { scheduler: async () => false })
+  t.after(() => { server.close(); server.closeAllConnections() })
+  const headers = { 'x-dashboard-token': token, 'content-type': 'application/json' }
+  const pause = origin => fetch(address + '/api/pause', {
+    method: 'POST', headers: { ...headers, origin }, body: JSON.stringify({ paused: true })
+  })
+  assert.match(await (await fetch(address)).text(), /Bug 自愈/)
+  assert.equal((await fetch(address + '/api/state')).status, 403)
+  assert.equal((await pause('http://example.com')).status, 403)
+  assert.equal((await pause(address)).status, 200)
+  const state = await (await fetch(address + '/api/state', { headers })).json()
+  assert.equal(state.paused, true)
+  assert.equal(state.configured, false)
+  assert.equal(Object.hasOwn(state, 'api'), false)
+})
+
+test('showWeb starts a detached service and reuses its URL', async t => {
+  const home = await makeHome()
+  const url = await showWeb(home, { open: false })
+  const session = JSON.parse(await readFile(path.join(home, 'dashboard.json'), 'utf8'))
+  t.after(() => process.kill(session.pid))
+  const messages = []
+  await runBugfixCli(['showWeb'], { home, launch: false, stdout: value => messages.push(value) })
+  assert.deepEqual(messages, [url])
 })

@@ -1,6 +1,8 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { withLock } from './lock.mjs'
 
 export const DEFAULTS = {
   workCode: null,
@@ -32,6 +34,7 @@ export function paths(home) {
     bugs: path.join(home, 'bugs'),
     ledger: path.join(home, 'bugs', 'ledger.json'),
     lock: path.join(home, 'bugs', 'lock.json'),
+    queryLock: path.join(home, 'bugs', 'query.lock'),
     worktrees: path.join(home, 'worktrees'),
     repoNotes: path.join(home, 'repos'),
     runtime: path.join(home, 'runtime'),
@@ -52,11 +55,15 @@ export async function readJson(file, fallback) {
   }
 }
 
-export async function writeJson(file, value) {
+export async function writeJson(file, value, options) {
   await mkdir(path.dirname(file), { recursive: true })
-  const temporary = `${file}.${process.pid}.tmp`
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`)
-  await rename(temporary, file)
+  const temporary = `${file}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, options)
+    await rename(temporary, file)
+  } finally {
+    await rm(temporary, { force: true })
+  }
 }
 
 export async function loadConfig(home) {
@@ -71,10 +78,12 @@ export async function loadConfig(home) {
 
 export async function updateConfig(home, mutate) {
   const file = paths(home).config
-  const user = await readJson(file, {})
-  mutate(user)
-  await writeJson(file, user)
-  return user
+  return withLock(`${file}.lock`, async () => {
+    const user = await readJson(file, {})
+    mutate(user)
+    await writeJson(file, user)
+    return user
+  })
 }
 
 export const CONFIG_HINT = '尚未配置工号。请执行：npx --yes github:user-name919/frontend-workflow bugfix config --work-code <你的工号>\n工号同时用于 bug 查询接口入参和修复结果的知音楼通知目标。'

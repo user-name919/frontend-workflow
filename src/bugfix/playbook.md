@@ -19,6 +19,7 @@
 - 读 `context.json.repoWiki.<repo-name>`（如果存在）：里面有这个仓库处理过的 bug 和「人工备注」。人工备注是开发人员写的纠正和注意事项，优先级高于 `verifyNotes`。
 - 确定仓库后执行 `context.json.prepareWorktree`（把 `<repo-name>` 换成仓库名），拿到 worktree 路径。之后所有改动只在这个 worktree 里做。
 - `round > 1` 说明这个 bug 被打回或补充了信息：先读 `notesFile` 和上一份 `reportFile`，不要重复上一轮的结论。
+- `context.json.retryHint` 是开发者在面板提交的本轮复现线索。先结合上一轮报告检查这条线索，仍按现有的授权范围和证据要求处理。
 
 - `context.json.images` 是 bug 单里的截图：`files` 是已下载到本地的图片，先看图再分析。`status` 为 `login_required` 时说明宙斯登录已过期、截图没取到：照常处理，并在报告的「下一步」里写上 `loginCommand`，请负责人执行一次以恢复取图。
 

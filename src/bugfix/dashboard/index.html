@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bug 自愈</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Bug 自愈</h1>
+    <div class="actions">
+      <span id="connection" role="status">连接中</span>
+      <button id="repo" disabled>登记仓库</button>
+      <button id="pause" disabled>暂停自愈</button>
+      <button id="poll" class="primary" disabled>立即轮询</button>
+    </div>
+  </header>
+  <main>
+    <section class="overview" aria-label="运行状态">
+      <div><span>自愈状态</span><strong id="mode">读取中</strong></div>
+      <div><span>当前动作</span><strong id="activity">—</strong></div>
+      <div><span>上次查询</span><strong id="last">—</strong></div>
+      <div><span>下次定时查询</span><strong id="next">—</strong></div>
+    </section>
+    <p id="notice" role="status" hidden></p>
+    <div class="layout">
+      <section>
+        <div class="heading"><h2>Bug 台账</h2><span id="count"></span></div>
+        <div id="list" class="list"></div>
+      </section>
+      <aside id="detail" aria-label="Bug 详情"><p class="muted">选择一个 Bug 查看详情</p></aside>
+    </div>
+  </main>
+  <dialog id="repo-dialog">
+    <form id="repo-form">
+      <h2>登记产品仓库</h2>
+      <label>产品编号<input name="product" required inputmode="numeric" pattern="[0-9]+"></label>
+      <label>仓库绝对路径<input name="repoPath" required placeholder="/Users/me/project"></label>
+      <label>基准分支<input name="base" placeholder="默认使用仓库的当前分支"></label>
+      <label>仓库名称<input name="name" placeholder="默认使用目录名"></label>
+      <label>模块说明<input name="modules"></label>
+      <p id="repo-error" role="alert" class="error"></p>
+      <div class="actions">
+        <button type="button" data-close>取消</button>
+        <button type="submit" name="save" class="primary">登记</button>
+        <button type="submit" name="retry" class="primary" hidden>登记并重试</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="hint-dialog">
+    <form id="hint-form">
+      <h2>补充信息后重试</h2>
+      <label>给下一轮 Agent 的线索<textarea name="hint" rows="5" required maxlength="4000" placeholder="例如复现入口、测试环境或具体操作步骤"></textarea></label>
+      <p id="hint-error" role="alert" class="error"></p>
+      <div class="actions"><button type="button" data-close>取消</button><button class="primary">提交并重试</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

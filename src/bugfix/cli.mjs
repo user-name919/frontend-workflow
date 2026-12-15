@@ -1,16 +1,14 @@
-import { execFile as execFileCallback, spawn } from 'node:child_process'
-import { realpath } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import { bugDir, CONFIG_HINT, loadConfig, resolveHome, updateConfig } from './config.mjs'
 import { DEFAULT_COMMANDS, isAvailable } from './agents.mjs'
 import { loadLedger } from './ledger.mjs'
 import { tick } from './poll.mjs'
+import { registerRepo } from './control.mjs'
+import { showWeb } from './dashboard.mjs'
 import { installRuntime, schedulerRunning, startScheduler, stopScheduler } from './scheduler.mjs'
 import { renderWiki } from './wiki.mjs'
 import { worktreePath } from './worktree.mjs'
-
-const execFile = promisify(execFileCallback)
 
 export const BUGFIX_HELP = `Bug 自动修复（本地轮询）
 
@@ -19,6 +17,7 @@ export const BUGFIX_HELP = `Bug 自动修复（本地轮询）
   frontend-work-flow bugfix use <codex|cursor|claude>   调整默认 Agent（下一个 bug 生效）
   frontend-work-flow bugfix start | stop | status       登记 / 取消 / 查看定时轮询
   frontend-work-flow bugfix run-once                    立即轮询并处理一轮
+  frontend-work-flow bugfix showWeb                     打开本机自愈面板
   frontend-work-flow bugfix list                        查看 bug 台账
   frontend-work-flow bugfix wiki                        生成并打开修复记录文档
   frontend-work-flow bugfix open <bug-id>               打开该 bug 的 worktree`
@@ -31,10 +30,6 @@ function parseFlags(args) {
     else positional.push(args[index])
   }
   return { flags, positional }
-}
-
-async function git(cwd, ...args) {
-  return (await execFile('git', args, { cwd })).stdout.trim()
 }
 
 export async function runBugfixCli(args, options = {}) {
@@ -62,22 +57,7 @@ export async function runBugfixCli(args, options = {}) {
   }
 
   if (command === 'add-repo') {
-    if (!flags.product) throw new Error('add-repo 需要 --product <productId>')
-    const root = await realpath(await git(path.resolve(flags.path || '.'), 'rev-parse', '--show-toplevel'))
-    const repo = {
-      name: flags.name || path.basename(root),
-      path: root,
-      baseBranch: flags.base || await git(root, 'branch', '--show-current'),
-      modules: flags.modules || ''
-    }
-    if (!repo.baseBranch) throw new Error('无法确定基准分支，请用 --base 指定')
-    await updateConfig(home, user => {
-      user.products ||= {}
-      const repos = (user.products[flags.product] ||= [])
-      const index = repos.findIndex(candidate => candidate.name === repo.name)
-      if (index >= 0) repos[index] = repo
-      else repos.push(repo)
-    })
+    const repo = await registerRepo(home, { product: flags.product, repoPath: flags.path, base: flags.base, name: flags.name, modules: flags.modules })
     return stdout(`产品 ${flags.product} → ${repo.name}，修复基于分支 ${repo.baseBranch}`)
   }
 
@@ -100,8 +80,15 @@ export async function runBugfixCli(args, options = {}) {
     }
     if (!usable.length) throw new Error(`未找到可用的 Agent 命令行（${config.agents.join('、')}）`)
     stdout(await startScheduler(home, config))
-    return stdout(`可用 Agent：${usable.join(' > ')}`)
+    stdout(`可用 Agent：${usable.join(' > ')}`)
+    try {
+      return stdout(await showWeb(home, { open: options.launch !== false, runtimeInstalled: true }))
+    } catch (error) {
+      return stdout(`面板启动失败：${error.message}。可运行 bugfix showWeb 重试。`)
+    }
   }
+
+  if (command === 'showWeb') return stdout(await showWeb(home, { open: options.launch !== false }))
 
   if (command === 'stop') return stdout(await stopScheduler())
 
@@ -119,7 +106,7 @@ export async function runBugfixCli(args, options = {}) {
 
   if (command === 'run-once') {
     await installRuntime(home)
-    const result = await tick(home, { log: stdout })
+    const result = await tick(home, { log: stdout, forceQuery: true })
     return stdout(`本轮结果：${result.state}`)
   }
 

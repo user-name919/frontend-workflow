@@ -1,10 +1,12 @@
 import { execFile as execFileCallback } from 'node:child_process'
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { paths } from './config.mjs'
+import { withLock } from './lock.mjs'
 
 const execFile = promisify(execFileCallback)
 export const LABEL = 'com.frontend-work-flow.bugfix'
@@ -43,16 +45,40 @@ function plistPath() {
 }
 
 // The scheduler must point at a stable location, not the npx cache, so the runtime is copied into the user home.
+async function copyRuntimeFiles(source, target) {
+  await mkdir(target, { recursive: true })
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    const from = path.join(source, entry.name)
+    const to = path.join(target, entry.name)
+    if (entry.isDirectory()) await copyRuntimeFiles(from, to)
+    else if (entry.isFile()) await replaceFile(from, to)
+  }
+}
+
+async function replaceFile(from, to) {
+  const temporary = `${to}.${randomUUID()}.tmp`
+  try {
+    await cp(from, temporary)
+    await rename(temporary, to)
+  } finally {
+    await rm(temporary, { force: true })
+  }
+}
+
 export async function installRuntime(home) {
+  return withLock(path.join(home, 'runtime-install.lock'), () => copyRuntime(home))
+}
+
+async function copyRuntime(home) {
   const runtime = paths(home).runtime
-  await rm(runtime, { recursive: true, force: true })
   const source = path.dirname(fileURLToPath(import.meta.url))
-  await cp(source, runtime, { recursive: true })
+  // 手动查单可能和常驻面板同时用这份运行时，更新文件时保持原路径可读。
+  await copyRuntimeFiles(source, runtime)
   // Bug screenshots live behind the Zeus login; reuse the workflow's existing fetcher.
   const scripts = path.resolve(source, '../../template/.ai-dev/scripts')
   await mkdir(path.join(runtime, 'zeus', 'lib'), { recursive: true })
   for (const file of ['zeus-images.mjs', path.join('lib', 'zeus-browser.mjs')]) {
-    await cp(path.join(scripts, file), path.join(runtime, 'zeus', file)).catch(error => {
+    await replaceFile(path.join(scripts, file), path.join(runtime, 'zeus', file)).catch(error => {
       if (error.code !== 'ENOENT') throw error
     })
   }

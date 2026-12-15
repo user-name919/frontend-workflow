@@ -1,4 +1,5 @@
 import { paths, readJson, writeJson } from './config.mjs'
+import { withLock } from './lock.mjs'
 
 export const FINAL_STATUSES = ['FIXED', 'NEEDS_INFO', 'NOT_FRONTEND', 'FAILED', 'MANUAL']
 const REOPENABLE = new Set(['FIXED', 'NEEDS_INFO', 'NOT_FRONTEND'])
@@ -8,10 +9,14 @@ export async function loadLedger(home) {
 }
 
 export async function updateLedger(home, mutate) {
-  const ledger = await loadLedger(home)
-  const result = await mutate(ledger)
-  await writeJson(paths(home).ledger, ledger)
-  return result
+  const file = paths(home).ledger
+  // 锁覆盖整次读、改、写。原子替换只负责让读者拿到完整文件。
+  return withLock(`${file}.lock`, async () => {
+    const ledger = await loadLedger(home)
+    const result = await mutate(ledger)
+    await writeJson(file, ledger)
+    return result
+  })
 }
 
 // Pure merge of freshly fetched bugs into the ledger. Returns the ids that need work.
@@ -37,7 +42,13 @@ export function mergeFetched(ledger, items, { maxRounds = 2 } = {}) {
       added.push(item.id)
       continue
     }
-    if (entry.updatedAt === item.updatedAt || !REOPENABLE.has(entry.status)) continue
+    if (entry.status === 'IGNORED' || entry.updatedAt === item.updatedAt) continue
+    if (entry.status === 'QUEUED') {
+      Object.assign(entry, { updatedAt: item.updatedAt, title: item.title, productId: item.productId })
+      requeued.push(item.id)
+      continue
+    }
+    if (!REOPENABLE.has(entry.status)) continue
     entry.updatedAt = item.updatedAt
     entry.title = item.title
     entry.notifyAttempts = 0

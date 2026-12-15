@@ -5,7 +5,7 @@ import { loadLedger } from './ledger.mjs'
 
 export const HUMAN_MARKER = '## 人工备注'
 const HUMAN_HINT = '这一节以下的内容由人维护，重新生成时原样保留，AI 处理该仓库的 bug 前会读到。可以在这里纠正上面的错误信息或补充注意事项。'
-const STATUS_TEXT = { QUEUED: '排队中', IN_PROGRESS: '处理中', FIXED: '已修复', NEEDS_INFO: '证据不足', NOT_FRONTEND: '非前端问题', FAILED: '处理失败', MANUAL: '转人工' }
+const STATUS_TEXT = { QUEUED: '排队中', IN_PROGRESS: '处理中', FIXED: '已修复', NEEDS_INFO: '证据不足', NOT_FRONTEND: '非前端问题', FAILED: '处理失败', MANUAL: '转人工', IGNORED: '已忽略' }
 
 export function wikiDir(home) {
   return path.join(home, 'wiki')

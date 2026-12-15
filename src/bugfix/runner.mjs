@@ -1,4 +1,4 @@
-import { access, mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bugDir, paths, readJson, writeJson } from './config.mjs'
@@ -68,6 +68,7 @@ async function writeContext(home, config, entry, mode) {
     mode,
     bugFile: path.join(directory, 'bug.json'),
     round: (entry.rounds || 0) + 1,
+    retryHint: mode === 'fix' ? entry.retryHint || null : null,
     ledgerEntry: entry,
     workCode: config.workCode,
     notifyTo: config.notifyTo,
@@ -132,6 +133,17 @@ async function handleBug(home, config, entry, now) {
     return patchEntry(home, entry.id, { status: 'NEEDS_INFO', lastError: reason, notified: false, rounds: (entry.rounds || 0) + 1, finishedAt: now().toISOString() })
   }
 
+  const directory = bugDir(home, entry.id)
+  if (entry.rounds) {
+    // 保留上一轮报告和结果，执行中的 Agent 会继续使用原有文件名。
+    for (const file of ['report.md', 'result.json']) {
+      const previous = await readFile(path.join(directory, file)).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })
+      if (previous) await writeFile(path.join(directory, `round-${entry.rounds}-${file}`), previous)
+    }
+  }
   await patchEntry(home, entry.id, { status: 'IN_PROGRESS', startedAt: now().toISOString(), lastError: null })
   const resultFile = path.join(bugDir(home, entry.id), 'result.json')
   const { agent, output, error } = await runWithFallback(home, config, entry, 'fix', resultFile, async result => {
@@ -142,7 +154,7 @@ async function handleBug(home, config, entry, now) {
     return await commitOnWorktree(home, repo, result.commit) ? null : `commit ${result.commit} 不在 autofix 分支上`
   })
 
-  const base = { rounds: (entry.rounds || 0) + 1, finishedAt: now().toISOString(), notifyAttempts: 0 }
+  const base = { rounds: (entry.rounds || 0) + 1, finishedAt: now().toISOString(), notifyAttempts: 0, retryHint: null }
   if (!output) {
     await writeFallbackReport(home, entry, error)
     return patchEntry(home, entry.id, { ...base, status: 'FAILED', lastError: error, notified: false })
@@ -156,6 +168,7 @@ async function handleBug(home, config, entry, now) {
     status: output.outcome,
     agent,
     repo: output.repo || null,
+    repoPath: candidates.find(candidate => candidate.name === output.repo)?.path || null,
     commit: output.commit || null,
     evidenceLevel: output.evidenceLevel ?? null,
     summary: output.summary || null,
