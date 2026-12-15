@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bugDir, paths, readJson, writeJson } from './config.mjs'
 import { commandFor, isAvailable, runAgent } from './agents.mjs'
 import { updateLedger } from './ledger.mjs'
+import { recordRun } from './runs.mjs'
 import { renderWiki, repoWikiFile } from './wiki.mjs'
 import { commitOnWorktree } from './worktree.mjs'
 
@@ -57,13 +58,19 @@ async function fetchBugImages(directory) {
   return { status: 'unavailable', files: [] }
 }
 
-async function writeContext(home, config, entry, mode) {
+async function writeContext(home, config, entry, mode, run) {
   const directory = bugDir(home, entry.id)
   const locations = paths(home)
   const candidates = config.products[String(entry.productId)] || []
   const verifyNotes = {}
   for (const repo of candidates) verifyNotes[repo.name] = await readJson(verifyNotesFile(home, repo.name), null).catch(() => null)
   await mkdir(directory, { recursive: true })
+  let images = null
+  if (mode === 'fix') {
+    await run?.event('images_started')
+    images = await fetchBugImages(directory)
+    await run?.event('images_finished', { status: images.status, count: images.files.length, message: images.error })
+  }
   await writeJson(path.join(directory, 'context.json'), {
     mode,
     bugFile: path.join(directory, 'bug.json'),
@@ -72,7 +79,7 @@ async function writeContext(home, config, entry, mode) {
     ledgerEntry: entry,
     workCode: config.workCode,
     notifyTo: config.notifyTo,
-    images: mode === 'fix' ? await fetchBugImages(directory) : null,
+    images,
     candidates,
     verifyNotes,
     repoWiki: Object.fromEntries(candidates.map(repo => [repo.name, repoWikiFile(home, repo.name)])),
@@ -87,26 +94,35 @@ async function writeContext(home, config, entry, mode) {
 }
 
 // Runs the configured agents in priority order until one produces `outputFile`.
-async function runWithFallback(home, config, entry, mode, outputFile, accept) {
-  const directory = await writeContext(home, config, entry, mode)
+async function runWithFallback(home, config, entry, mode, outputFile, accept, execution) {
+  const directory = await writeContext(home, config, entry, mode, execution)
   await rm(outputFile, { force: true })
   const errors = []
+  let attempt = 0
   for (const agent of config.agents) {
     const template = commandFor(config, agent)
     if (!template || !await isAvailable(template[0])) {
       errors.push(`${agent}: 未安装`)
+      await execution?.event('agent_skipped', { agent })
       continue
     }
+    attempt += 1
+    // 每次尝试都从空结果开始，备用 Agent 只能交付它自己生成的结果和报告。
+    if (attempt > 1) await rm(outputFile, { force: true })
+    if (mode === 'fix') await rm(path.join(directory, 'report.md'), { force: true })
+    await execution?.event('agent_started', { agent, attempt })
     const run = await runAgent(template, {
       prompt: promptFor(home, directory, mode),
       cwd: directory,
       timeoutMs: config.agentTimeoutMinutes * 60000,
-      logFile: path.join(directory, 'agent.log'),
+      logFile: execution?.logFile(attempt) || path.join(directory, 'agent.log'),
       // Helper scripts the agent runs must resolve the same state directory as this run.
       env: { ...process.env, FRONTEND_WORK_FLOW_HOME: home }
     })
+    await execution?.event('checking_result', { agent, attempt })
     const output = await readJson(outputFile, null).catch(() => null)
     const problem = output ? await accept(output) : (run.timedOut ? '超时' : `未生成结果文件（退出码 ${run.code}）`)
+    await execution?.event('agent_finished', { agent, attempt, message: problem })
     if (!problem) return { agent, output }
     errors.push(`${agent}: ${problem}`)
   }
@@ -119,13 +135,13 @@ async function writeFallbackReport(home, entry, text) {
   await writeFile(path.join(directory, 'report.md'), `BUG ${entry.id}「${entry.title}」未能自动处理。\n原因：${text}\n请人工处理。\n`)
 }
 
-export async function processBug(home, config, entry, now = () => new Date()) {
-  const done = await handleBug(home, config, entry, now)
+export async function processBug(home, config, entry, now = () => new Date(), runId) {
+  const done = await recordRun(home, entry, 'fix', runId, now, run => handleBug(home, config, entry, now, run))
   await renderWiki(home, config)
   return done
 }
 
-async function handleBug(home, config, entry, now) {
+async function handleBug(home, config, entry, now, run) {
   const candidates = config.products[String(entry.productId)] || []
   const directory = bugDir(home, entry.id)
   if (entry.rounds) {
@@ -151,7 +167,7 @@ async function handleBug(home, config, entry, now) {
     const repo = candidates.find(candidate => candidate.name === result.repo)
     if (!repo) return `result.json repo 不在候选仓库中：${result.repo}`
     return await commitOnWorktree(home, repo, result.commit) ? null : `commit ${result.commit} 不在 autofix 分支上`
-  })
+  }, run)
 
   const base = { rounds: (entry.rounds || 0) + 1, finishedAt: now().toISOString(), notifyAttempts: 0, retryHint: null }
   if (!output) {
@@ -175,8 +191,11 @@ async function handleBug(home, config, entry, now) {
   })
 }
 
-export async function notifyBug(home, config, entry) {
-  const notifyFile = path.join(bugDir(home, entry.id), 'notify.json')
-  const { output } = await runWithFallback(home, config, entry, 'notify', notifyFile, async result => result.notified === true ? null : '未确认发送成功')
-  return patchEntry(home, entry.id, { notified: Boolean(output), notifyAttempts: (entry.notifyAttempts || 0) + 1 })
+export async function notifyBug(home, config, entry, now = () => new Date(), runId) {
+  return recordRun(home, entry, 'notify', runId, now, async run => {
+    const notifyFile = path.join(bugDir(home, entry.id), 'notify.json')
+    const { output } = await runWithFallback(home, config, entry, 'notify', notifyFile,
+      async result => result.notified === true ? null : '未确认发送成功', run)
+    return patchEntry(home, entry.id, { notified: Boolean(output), notifyAttempts: (entry.notifyAttempts || 0) + 1 })
+  })
 }

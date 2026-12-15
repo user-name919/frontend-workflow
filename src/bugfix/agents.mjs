@@ -35,7 +35,7 @@ export async function isAvailable(binary, env = process.env) {
 export async function runAgent(template, { prompt, cwd, timeoutMs, logFile, env = process.env }) {
   const [binary, ...args] = buildCommand(template, { prompt, cwd })
   await mkdir(path.dirname(logFile), { recursive: true })
-  const log = createWriteStream(logFile, { flags: 'a' })
+  const log = createWriteStream(logFile, { flags: 'a', mode: 0o600 })
   log.write(`\n===== ${new Date().toISOString()} ${binary} =====\n`)
 
   return new Promise(resolve => {
@@ -43,7 +43,13 @@ export async function runAgent(template, { prompt, cwd, timeoutMs, logFile, env 
     const child = spawn(binary, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: !windows, shell: windows })
     child.stdout.pipe(log, { end: false })
     child.stderr.pipe(log, { end: false })
+    log.on('error', error => {
+      console.warn(`写入 Agent 日志失败：${error.message}`)
+      child.stdout.resume()
+      child.stderr.resume()
+    })
     let timedOut = false
+    let spawnFailed = false
     const timer = setTimeout(() => {
       timedOut = true
       // Kill the whole group so dev servers started by the agent do not survive.
@@ -52,15 +58,16 @@ export async function runAgent(template, { prompt, cwd, timeoutMs, logFile, env 
         else process.kill(-child.pid, 'SIGKILL')
       } catch {}
     }, timeoutMs)
-    const finish = code => {
-      clearTimeout(timer)
-      log.end()
-      resolve({ code, timedOut })
-    }
     child.on('error', error => {
+      spawnFailed = true
       log.write(`spawn error: ${error.message}\n`)
-      finish(-1)
     })
-    child.on('close', finish)
+    child.on('close', code => {
+      clearTimeout(timer)
+      const result = { code: spawnFailed ? -1 : code, timedOut }
+      // 公布执行结果前先刷完日志，页面完成时仍能读到最后一段输出。
+      if (log.destroyed) resolve(result)
+      else log.end(() => resolve(result))
+    })
   })
 }

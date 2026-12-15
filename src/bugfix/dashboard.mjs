@@ -13,10 +13,11 @@ import { chooseFolder } from './folder-picker.mjs'
 import { loadLedger } from './ledger.mjs'
 import { lockHolder, withLock } from './lock.mjs'
 import { drainQueue, tick } from './poll.mjs'
+import { listRuns, readRun, readRunLog } from './runs.mjs'
 import { installRuntime, schedulerRunning } from './scheduler.mjs'
 
 const HOST = '127.0.0.1'
-const DASHBOARD_PROTOCOL = 2
+const DASHBOARD_PROTOCOL = 3
 const sessionFile = home => path.join(home, 'dashboard.json')
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -97,6 +98,32 @@ export async function startDashboardServer(home, { scheduler = schedulerRunning,
       }
       if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { ok: true, protocol: DASHBOARD_PROTOCOL })
       if (req.method === 'GET' && url.pathname === '/api/state') return send(200, await snapshot(home, scheduler))
+      const history = /^\/api\/bugs\/(\d+)\/runs(?:\/([a-z0-9-]{1,40})(\/log)?)?$/.exec(url.pathname)
+      if (req.method === 'GET' && history) {
+        const [, id, runId, logRoute] = history
+        const ledger = await loadLedger(home)
+        if (!Object.hasOwn(ledger.bugs, id)) throw new ActionError('找不到这个 Bug', 404)
+        if (!runId) {
+          const active = String(ledger.activity?.bugId) === id && await lockHolder(paths(home).lock)
+          return send(200, { runs: await listRuns(home, id, active ? ledger.activity.runId : null) })
+        }
+        if (logRoute) {
+          const rawAttempt = url.searchParams.get('attempt') || ''
+          const rawCursor = url.searchParams.get('cursor')
+          const attempt = Number(rawAttempt)
+          const cursor = rawCursor === null ? null : Number(rawCursor)
+          if (!/^[1-9]\d*$/.test(rawAttempt) || !Number.isSafeInteger(attempt) ||
+              (rawCursor !== null && (!/^\d+$/.test(rawCursor) || !Number.isSafeInteger(cursor)))) {
+            throw new ActionError('日志尝试编号或读取位置无效', 400)
+          }
+          const log = await readRunLog(home, id, runId, attempt, cursor)
+          if (!log) throw new ActionError('找不到这次执行', 404)
+          return send(200, log)
+        }
+        const run = await readRun(home, id, runId, url.searchParams.get('report') === '1')
+        if (!run) throw new ActionError('找不到这次执行', 404)
+        return send(200, run)
+      }
       const match = /^\/api\/bugs\/(\d+)(?:\/(retry|ignore|unignore|apply|diff))?$/.exec(url.pathname)
       if (match?.[2] === 'diff' && req.method === 'GET') return send(200, { diff: await fixDiff(home, match[1]) })
       if (match?.[2] === 'apply' && req.method === 'GET') return send(200, await previewFix(home, match[1]))

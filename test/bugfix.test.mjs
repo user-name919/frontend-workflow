@@ -5,6 +5,7 @@ import { access, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/p
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { runBugfixCli } from '../src/bugfix/cli.mjs'
 import { applyFix, previewFix } from '../src/bugfix/apply-fix.mjs'
@@ -355,6 +356,84 @@ test('showWeb starts a detached service and reuses its URL', async t => {
   const messages = []
   await runBugfixCli(['showWeb'], { home, launch: false, stdout: value => messages.push(value) })
   assert.deepEqual(messages, [url])
+})
+
+test('dashboard exposes a running attempt, streams only new output, then preserves both fix rounds', { timeout: 15000 }, async t => {
+  const home = await makeHome()
+  await configure(home, await makeRepo())
+  const wire = await startDashboardServer(home, { scheduler: async () => false })
+  t.after(() => new Promise(resolve => wire.server.close(resolve)))
+  const gate = path.join(home, 'release-agent')
+  const agentFile = path.join(home, 'streaming-agent.mjs')
+  await writeFile(agentFile, `
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import path from 'node:path'
+const { round, mode } = JSON.parse(readFileSync('context.json', 'utf8'))
+if (process.argv[2] === 'fallback') {
+  console.log('备用之前的输出')
+  process.exitCode = 1
+} else if (mode === 'notify') {
+  writeFileSync('notify.json', JSON.stringify({ notified: true }))
+} else {
+  console.log('正在分析第 ' + round + ' 轮')
+  while (!existsSync(path.join('..', '..', 'release-agent'))) await delay(20)
+  console.log('分析结束')
+  writeFileSync('report.md', '第 ' + round + ' 轮报告')
+  writeFileSync('result.json', JSON.stringify({ outcome: 'NOT_FRONTEND', notified: false }))
+}
+`)
+  await updateConfig(home, user => {
+    user.agents = ['fallback', 'stream']
+    user.agentCommands = {
+      fallback: [process.execPath, agentFile, 'fallback'],
+      stream: [process.execPath, agentFile, 'stream']
+    }
+  })
+  const base = '/api/bugs/813/runs'
+  const endpoint = name => fetch(wire.address + name, { headers: { 'x-dashboard-token': wire.token } })
+  const get = async name => (await endpoint(name)).json()
+  const processing = tick(home, { ...quiet, fetch: async () => respond([bug(813)]) })
+  try {
+    let run, first
+    for (let i = 0; i < 120; i += 1) {
+      const { runs = [] } = await get(base)
+      run = runs[0]
+      if (run?.state === 'running') {
+        first = await get(`${base}/${run.id}/log?attempt=2`)
+        if (first.text.includes('正在分析第 1 轮')) break
+      }
+      await delay(30)
+    }
+    assert.equal(run?.state, 'running')
+    assert.match(first?.text, /正在分析第 1 轮/)
+    assert.equal((await fetch(wire.address + base)).status, 403)
+    assert.equal((await endpoint(`${base}/${run.id}/log?attempt=2&cursor=-1`)).status, 400)
+    const live = await get(`${base}/${run.id}?report=1`)
+    assert.equal(live.report, null)
+    assert.deepEqual(live.attempts.map(item => item.agent), ['fallback', 'stream'])
+    assert.ok(live.events.some(event => event.step === 'agent_finished' && event.message))
+    const failedLog = await get(`${base}/${run.id}/log?attempt=1`)
+    assert.match(failedLog.text, /备用之前的输出/)
+    assert.doesNotMatch(first.text, /备用之前的输出/)
+    await writeFile(gate, '')
+    await processing
+    const tail = await get(`${base}/${run.id}/log?attempt=2&cursor=${first.cursor}`)
+    assert.equal(tail.text, '分析结束\n')
+    assert.equal((await get(base)).runs.find(item => item.mode === 'notify').state, 'finished')
+
+    await changeBug(home, 813, 'retry')
+    await drainQueue(home, quiet)
+    const fixes = (await get(base)).runs.filter(item => item.mode === 'fix')
+    assert.deepEqual(fixes.map(item => item.round), [2, 1])
+    assert.equal((await get(`${base}/${fixes[0].id}?report=1`)).report, '第 2 轮报告')
+    const original = await get(`${base}/${run.id}?report=1`)
+    assert.equal(original.report, '第 1 轮报告')
+    assert.equal(original.result.status, 'NOT_FRONTEND')
+  } finally {
+    await writeFile(gate, '')
+    await processing
+  }
 })
 
 test('showWeb replaces an idle service whose API predates folder selection', async t => {

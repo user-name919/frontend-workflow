@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -98,15 +99,16 @@ export async function drainQueue(home, { log = console.log, now = () => new Date
           return null
         }
         // 检查暂停、选择 Bug、登记领取在同一次台账更新中。
-        current.activity = { bugId: candidate.id, phase: 'fix' }
+        current.activity = { bugId: candidate.id, phase: 'fix', runId: randomUUID() }
         candidate.status = 'IN_PROGRESS'
-        return candidate
+        return { bug: candidate, runId: current.activity.runId }
       })
       if (!entry) break
-      log(`开始处理 BUG ${entry.id}：${entry.title}`)
-      const done = await processBug(home, config, entry, now)
-      log(`BUG ${entry.id} 结果：${done.status}${done.commit ? ` (${done.commit})` : ''}`)
-      processed.push(entry.id)
+      const { bug, runId } = entry
+      log(`开始处理 BUG ${bug.id}：${bug.title}`)
+      const done = await processBug(home, config, bug, now, runId)
+      log(`BUG ${bug.id} 结果：${done.status}${done.commit ? ` (${done.commit})` : ''}`)
+      processed.push(bug.id)
       await updateLedger(home, current => { delete current.activity })
     }
     const attempted = new Set()
@@ -114,13 +116,16 @@ export async function drainQueue(home, { log = console.log, now = () => new Date
       const entry = await updateLedger(home, current => {
         if (current.paused) return null
         const candidate = pendingNotifications(current).find(item => !attempted.has(item.id))
-        if (candidate) current.activity = { bugId: candidate.id, phase: 'notify' }
-        return candidate
+        if (!candidate) return null
+        // 补发通知使用独立执行编号，保留原修复轮次的日志和结果。
+        current.activity = { bugId: candidate.id, phase: 'notify', runId: randomUUID() }
+        return { bug: candidate, runId: current.activity.runId }
       })
       if (!entry) break
-      attempted.add(entry.id)
-      const done = await notifyBug(home, config, entry)
-      log(`BUG ${entry.id} 通知${done.notified ? '已发送' : '发送失败'}`)
+      const { bug, runId } = entry
+      attempted.add(bug.id)
+      const done = await notifyBug(home, config, bug, now, runId)
+      log(`BUG ${bug.id} 通知${done.notified ? '已发送' : '发送失败'}`)
       await updateLedger(home, current => { delete current.activity })
     }
   } finally {
