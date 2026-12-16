@@ -42,7 +42,7 @@ async function backupMarkdown(featureDir) {
       await mkdir(path.dirname(path.join(dir, relative)), { recursive: true })
       await copyFile(path.join(featureDir, relative), path.join(dir, relative))
     } catch {
-      // missing source is fine
+      // 源文件可能尚未生成，只备份实际存在的文件。
     }
   }
   return dir
@@ -58,7 +58,7 @@ export async function createImportDraft(featureDir, options = {}) {
   const status = await readFeature(resolved)
   const gaps = []
 
-  // Do not invent business facts from Markdown regex.
+  // 正则只能提取 Markdown 的结构，业务事实留给导入者核对。
   const intake = options.intake && typeof options.intake === 'object' ? options.intake : emptyIntake()
   const providedDelivery = options.delivery && typeof options.delivery === 'object' ? options.delivery : emptyDelivery()
   const delivery = providedDelivery.schemaVersion === 1 ? draftDeliveryUpgrade(providedDelivery) : providedDelivery
@@ -142,7 +142,7 @@ export async function acceptImportDraft(featureDir, draftPath, options = {}) {
     },
     (next) => {
       next.control.artifactStatus = null
-      // Invalidate all approvals after structured import.
+      // 结构化导入会改变审批依据，旧审批全部失效。
       next.approvals = {
         scope: null,
         spec: null,

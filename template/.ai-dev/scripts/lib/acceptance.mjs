@@ -1,4 +1,4 @@
-/** Shared, read-only admission checks for tasks, final review and completion. */
+/** 任务、终审与完成阶段共用验收检查。准入判定读取原始证据，汇总文件另行生成。 */
 import { checkProjectScope } from './project-scope.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -39,6 +39,7 @@ export async function captureVerificationSnapshot(featureDir, delivery, { taskId
     ...(delivery.verification?.inputs || []),
   ]
   const checks = delivery.verification?.checks || []
+  // 任务验证只绑定本次检查、用例及相关环境。需求级验证要覆盖所有环境，连同契约和模拟数据一起核对。
   const selectedChecks = taskId ? checks.filter((check) => delivery.tasks.find((task) => task.id === taskId)?.verifyIds?.includes(check.id)) : checks
   const selectedCases = taskId ? (delivery.testCases || []).filter((tc) => tc.requiredAt.includes(`task:${taskId}`) || selectedChecks.some((check) => check.caseIds?.includes(tc.id))) : delivery.testCases || []
   const selectedEnvironments = (delivery.verification?.environments || []).filter((env) => !taskId || selectedChecks.some((check) => check.environmentId === env.id) || selectedCases.some((tc) => tc.environmentId === env.id))
@@ -65,7 +66,7 @@ export async function captureVerificationSnapshot(featureDir, delivery, { taskId
   return snapshot
 }
 
-/** Validate bytes, run identity, raw results and freshness again at consumption time. */
+/** 门禁使用记录时，再次核对文件内容、运行身份、原始结果以及输入是否仍然有效。 */
 export async function validateVerificationRecord(featureDir, ref, delivery, { recover = false } = {}) {
   try {
     const bytes = await readEvidenceFile(featureDir, ref.recordRef)
@@ -129,6 +130,7 @@ export async function acceptanceReadiness(featureDir, options = {}) {
   for (const id of requiredIds) {
     const candidates = refs.filter((ref) => ref.schemaVersion === 2 && ref.checkId === id && ref.scope === scope && (scope !== 'task' || ref.taskId === options.taskId))
     candidates.sort((a, b) => b.sequence - a.sequence)
+    // 先按台账序号确定最新运行，再核对本次尝试编号。新运行失败或中断时，不能回退到旧的成功记录。
     const latest = candidates[0]
     let result
     if (!latest) result = { ok: false, reason: 'not_run' }
@@ -157,8 +159,9 @@ export async function acceptanceReadiness(featureDir, options = {}) {
       const snapshot = await readSnapshot(featureDir, record.snapshotId)
       valid = digest(bytes) === ref.recordDigest && record.caseId === tc.id && record.method === tc.method && record.result === 'passed' && (await verifySnapshot(featureDir, snapshot)).fresh
       valid &&= observedCaseErrors(tc, record).length === 0
-    } catch { /* Missing manual/inspection evidence stays pending. */ }
+    } catch { /* 缺少人工或检查证据时保留待验证状态。 */ }
     cases.push({ caseId: tc.id, environmentId: tc.environmentId, method: tc.method, status: valid ? 'passed' : record?.result === 'blocked' ? 'blocked' : 'pending', recordRef: ref?.recordRef || null })
+    // 终审前可暂缓人工用例。材料检查始终需要证据，最终批准时还要补齐人工确认。
     if (!valid && (tc.method !== 'manual' || options.includeManual !== false)) add('CASE_EVIDENCE_REQUIRED', tc.id)
   }
   return { ok: errors.length === 0, scope, checks, cases, errors }
@@ -183,12 +186,12 @@ export async function refreshAcceptanceResults(featureDir) {
   if (delivery.schemaVersion === 2) await writeFile(path.join(dir, 'index.html'), renderAcceptanceOverview(summary, status, delivery))
   const summaryValue = { schemaVersion: 2, ...summary }
   const cell = (value) => String(value ?? '').replaceAll('|', '\\|').replaceAll('\n', ' ')
-  const lines = ['# Requirement acceptance', '', ...(delivery.schemaVersion === 2 ? ['[查看验收总览、用例结果与截图](index.html)', ''] : []), 'Derived view; gates re-read original run evidence. Screenshots assist review; they do not replace assertions.', '', '| Case | Environment | Method | Result | Evidence |', '| --- | --- | --- | --- | --- |', ...summary.cases.map((tc) => `| ${[tc.caseId, tc.environmentId, tc.method, tc.status, tc.runId || tc.recordRef].map(cell).join(' | ')} |`), '', '| Check | Latest feature run | Result |', '| --- | --- | --- |', ...summary.checks.map((check) => `| ${[check.checkId, check.runId, check.status].map(cell).join(' | ')} |`), '', ...summary.errors.map((error) => `- ${cell(error.code)}: ${cell(error.message)}`), '']
+  const lines = ['# 需求验收结果', '', ...(delivery.schemaVersion === 2 ? ['[查看验收总览、用例结果与截图](index.html)', ''] : []), '本页根据运行记录汇总，门禁会重新读取原始证据。截图仅供辅助核对，不能替代断言。', '', '| 用例 | 环境 | 验证方式 | 结果 | 证据 |', '| --- | --- | --- | --- | --- |', ...summary.cases.map((tc) => `| ${[tc.caseId, tc.environmentId, tc.method, tc.status, tc.runId || tc.recordRef].map(cell).join(' | ')} |`), '', '| 检查项 | 最近一次需求级运行 | 结果 |', '| --- | --- | --- |', ...summary.checks.map((check) => `| ${[check.checkId, check.runId, check.status].map(cell).join(' | ')} |`), '', ...summary.errors.map((error) => `- ${cell(error.code)}: ${cell(error.message)}`), '']
   const markdown = lines.join('\n')
   const previousJson = await readFile(path.join(dir, 'acceptance-results.json'), 'utf8').catch(() => null)
   const previousMarkdown = await readFile(path.join(dir, 'verification.md'), 'utf8').catch(() => null)
   if (previousJson === jsonBytes(summaryValue) && previousMarkdown === markdown) return summary
-  // Use the same consistency protocol as other generated artifacts, and resolve only these two outputs.
+  // 汇总变化会影响下游审核。只清除这两份已刷新的产物标记，其他过期项仍需单独核对。
   await markArtifactChanged(featureDir, 'artifacts/verification/acceptance-results.json', { actor: 'verification' })
   await writeJsonAtomic(path.join(dir, 'acceptance-results.json'), summaryValue)
   await writeFile(path.join(dir, 'verification.md'), markdown)

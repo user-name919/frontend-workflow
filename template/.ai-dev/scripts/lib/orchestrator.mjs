@@ -129,6 +129,7 @@ function implementingAction(status, delivery, capabilities, gates) {
     })
   }
 
+  // 先接续运行中和待审核的任务，再选择新任务。返修涉及多个任务时也要避免重复派发。
   const running = tasks.find((task) => taskRunStatus(status, task.id) === 'running')
   if (running) {
     return action('dispatch_implementer', status, {
@@ -288,6 +289,7 @@ export function nextAction(input = {}) {
       if (finalReview && finalReview.verdict !== 'pass' && !finalReview.evidenceChanged) {
         return action(finalReview.reviewDecision === 'ask_human' ? 'await_human' : finalReview.reviewDecision === 'collect_evidence' ? 'verify' : 'repair', status, { capability: cap, gate: 'final', reason: 'resolve final review findings, rerun affected checks and re-review' })
       }
+      // 即使代码没变，补交测试证据也会让原终审结论失效，需要审核者核对新的材料。
       if (!hasReview(status, key, gates) || !reviewFresh(status, key, gates) || finalReview?.evidenceChanged) {
         return action('dispatch_reviewer', status, {
           capability: cap,

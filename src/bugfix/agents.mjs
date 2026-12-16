@@ -3,8 +3,8 @@ import { createWriteStream } from 'node:fs'
 import { access, constants, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 
-// Unattended runs need shell, network (dev server, IM CLI) and several repositories,
-// so each CLI is started with its own "no approval prompts" switch.
+// 无人值守的修复需要运行命令、访问开发服务和消息工具，并可能读取多个仓库。
+// 各命令行工具分别使用自己的免交互审批参数。
 export const DEFAULT_COMMANDS = {
   codex: ['codex', 'exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-C', '{cwd}', '{prompt}'],
   cursor: ['cursor-agent', '-p', '--force', '{prompt}'],
@@ -52,7 +52,7 @@ export async function runAgent(template, { prompt, cwd, timeoutMs, logFile, env 
     let spawnFailed = false
     const timer = setTimeout(() => {
       timedOut = true
-      // Kill the whole group so dev servers started by the agent do not survive.
+      // 终止整个进程组，避免智能体启动的开发服务在任务结束后继续占用端口。
       try {
         if (windows) child.kill()
         else process.kill(-child.pid, 'SIGKILL')

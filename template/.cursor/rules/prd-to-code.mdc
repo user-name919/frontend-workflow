@@ -1,31 +1,31 @@
 ---
-description: Review-gated PRD-to-code workflow for frontend repositories
+description: 前端仓库从产品需求到代码交付的分阶段审核流程
 alwaysApply: true
 ---
 
-When working from product requirements, read `.ai-dev/constitution.md` and `.ai-dev/workflow.md` first. Follow `.agents/skills/prd-to-code/references/coordinator.md` for `next` / implement / review handoff.
+根据产品需求开展工作前，先读 `.ai-dev/constitution.md` 和 `.ai-dev/workflow.md`。按 `.agents/skills/prd-to-code/references/coordinator.md` 处理 `next`、实施和审核交接。
 
-For a bugfix to a feature managed by this workflow, locate its feature and `.rag-context` Wiki even when the user does not supply the PRD. If the feature is `COMPLETE`, use `next` with `{"intent":"bugfix"}` and initialize a new feature with `--follow-up <completed-id>`; do not stop at `complete` or edit the old status. For a bugfix within an active feature, prepare the task with `--bugfix`; reviewer-returned repairs are classified automatically. Update the same Wiki before verification and follow `.ai-dev/requirement-context.md`.
+修复本工作流管理的功能缺陷时，即使用户没有提供需求文档，也要找到原需求及其 `.rag-context` Wiki。若需求已处于 `COMPLETE`，向 `next` 传入 `{"intent":"bugfix"}`，再用 `--follow-up <completed-id>` 初始化新需求。不能停在 `complete`，也不能修改旧状态。修复进行中的需求时，在准备任务时使用 `--bugfix`，审核退回的返修由系统自动分类。验证前更新同一份 Wiki，遵循 `.ai-dev/requirement-context.md`。
 
-This session is the main agent: write artifacts and change code. When a task is `review_pending`, immediately tell the user a review sub-agent is starting and call Task `sdd-reviewer`. Do not wait for `/reviewer`. Do not self-review. Show the summary (what was reviewed, pass/fail/needs_human). On pass, run next. On needs_human, tell the user. Node cannot spawn; a stop hook may inject one follow-up. A reviewer pass on T1 releases T1 so you may implement T2. Return execution findings to yourself; send product/authority questions to the human. Humans still own `scope` / `final` (and `spec` / `plan` unless delegated). See `.agents/skills/prd-to-code/references/review-authority.md`.
+当前会话是主智能体，负责撰写产物和修改代码。任务进入 `review_pending` 后，立即告知用户审核子智能体即将启动，再通过 Task 调用 `sdd-reviewer`。无需等待 `/reviewer`，禁止自审。展示审核范围和结论（通过、未通过、needs_human）。通过后执行 next，需要人工决策时告知用户。Node 无法启动子智能体，stop 钩子可能追加一次提醒。审核者放行 T1 后才能继续实施 T2。执行问题由主智能体修复，产品与权限问题交给人工。`scope` 和 `final` 始终由人工批准，`spec` 和 `plan` 未授权时也由人工批准。详见 `.agents/skills/prd-to-code/references/review-authority.md`。
 
-For the pre-code `scope`, `spec`, and `plan` gates, check the source-backed materials and run gate validation in the main agent, then present them for human approval. Do not dispatch a reviewer or prepare an independent review packet for those gates in the normal flow. Continue to dispatch reviewers for implementation tasks and final code delivery.
+开发前的 `scope`、`spec` 和 `plan` 门禁由主智能体核对材料及其来源，完成门禁校验后提交人工审批。常规流程中，这些门禁无需派发审核者或准备独立审核包。实施任务和最终代码交付仍需派发独立审核者。
 
-Use `.ai-dev/features/<requirement-id>/status.json` as the state machine. Perform only the current `next` action and stop at human review gates. Never self-approve a gate. Do not treat prepare-review/review-delivery contract ok as authorization.
+以 `.ai-dev/features/<requirement-id>/status.json` 为状态机，只执行当前 `next` 指定的动作，遇到人工审核门禁就停止。禁止自行批准门禁。prepare-review 和 review-delivery 的契约校验成功不代表获得授权。
 
-Require source or repository evidence for material claims. Apply the workflow evidence labels and do not implement unresolved inferences, conflicts, contract gaps, unlocated requirements, backend-owned behavior, or work belonging to another repository.
+重要结论必须有原始来源或仓库证据，按工作流标注证据类型。推断未确认、来源冲突、契约缺失、未定位到代码时不得实施。后端或其他仓库负责的工作也不得在当前仓库实施。
 
-Preserve existing changes. Implement one approved task at a time in the real project recorded by the feature status. Do not automatically commit, merge, push, or deploy. Run the repository verification commands and update the feature's traceability and verification artifacts.
+保留已有改动，每次只在需求状态记录的真实项目中实施一个已批准任务。禁止自动提交、合并、推送或部署。运行仓库的验证命令，更新需求追溯和验证产物。
 
-Use acceptance-testing for delivery v2 case design in spec/plan. Run every task verifyId before DONE/review_pending; run every finalCheckId in VERIFYING with scope=feature. Read `.ai-dev/acceptance-testing.md`. A mock pass does not replace mandatory live integration; only current, complete per-case evidence admits final review. Record real manual confirmation separately and re-seal new evidence before final approval.
+在 spec 和 plan 阶段，使用 acceptance-testing 设计 delivery v2 用例。进入 DONE 或 review_pending 前执行任务的每个 verifyId，在 VERIFYING 阶段用 scope=feature 执行每个 finalCheckId。阅读 `.ai-dev/acceptance-testing.md`。必须真实联调的场景不能用模拟结果替代。只有当前版本具备完整的逐用例证据，才能进入终审。单独记录真实的人工确认，最终批准前重新封存新证据。
 
-Follow `.ai-dev/requirement-context.md`: fill the bound `.rag-context/<具体需求名称>.md` Wiki, remove its draft marker only after writing real content, update it before tests and include it in review materials. For modified core business entry points and non-obvious branches, add concise Chinese comments explaining responsibilities and verified reasons; explain any genuinely comment-free change in review. Do not invent business rationale.
+按 `.ai-dev/requirement-context.md` 填写绑定的 `.rag-context/<具体需求名称>.md` Wiki。写入真实内容后才能移除草稿标记，测试前更新并纳入审核材料。对改动的核心业务入口和难懂的分支添加简短中文注释，解释职责和已核实的原因。确实无需注释时，在审核中说明理由。禁止编造业务原因。
 
-Inspect, modify, run, and verify business code directly in the developer's current project so the Agent and human reviewer use the same local environment. Do not require a Worktree or use artifact links as the execution path. Determine framework, versions, package manager, and commands from the real repository itself.
+直接在开发者当前项目中查看、修改、运行和验证业务代码，保证智能体与人工审核者使用同一套本地环境。无需单独创建工作树，禁止将产物链接当作执行路径。根据真实仓库判断框架、版本、包管理器和命令。
 
-After implementation, run `node .ai-dev/scripts/record-code-changes.mjs <feature-dir> <file...>` to create the changed-file manifest, live file links, and final patch. Before editing an existing workflow artifact, mark its relative artifact path with `update-consistency.mjs`; refresh the downstream files, then resolve only the files actually updated. Artifact synchronization must not move `status.json.state` backward.
+实施完成后，运行 `node .ai-dev/scripts/record-code-changes.mjs <feature-dir> <file...>`，生成变更文件清单、实时代码链接和最终补丁。编辑已有工作流产物前，先用 `update-consistency.mjs` 标记产物的相对路径，刷新下游文件，再仅对实际更新的文件执行 resolve。同步产物时不得回退 `status.json.state`。
 
-Before presenting a gate, run:
+提交门禁审批前，先执行以下命令。
 
 ```bash
 node .ai-dev/scripts/validate-change.mjs <feature-dir>

@@ -123,6 +123,7 @@ async function applyPlan(plan, { force, backupRoot }) {
     throw new ConflictError(classified.conflicts.map(item => item.reportPath))
   }
 
+  // 强制安装也先备份全部冲突文件，再开始写入。备份中途失败时，目标项目仍保留原文件。
   const backups = []
   if (classified.conflicts.length) {
     for (const item of classified.conflicts) {

@@ -1,4 +1,4 @@
-/** Read the complete Playwright JSON report; exit 0 alone never proves a case. */
+/** 读取完整的 Playwright JSON 报告，进程正常退出仍需逐项核对用例。 */
 import path from 'node:path'
 import { realpath } from 'node:fs/promises'
 import { readEvidenceFile } from './evidence-files.mjs'
@@ -32,6 +32,7 @@ export async function readPlaywrightReport(report, { check, cases, environment, 
   const runtime = await loadTestRuntime(projectRoot, environment)
   const tests = await Promise.all(flatten(report.suites, reportRoot).map(async (item) => ({ ...item, file: await realpath(item.file).catch(() => item.file) })))
   if (!tests.length) globalErrors.push('No tests collected')
+  // Playwright 的预期失败也可能标为 expected。这里仅认可首次执行就实际通过的用例，重试通过需单独处理。
   const clean = (test) => test.expectedStatus === 'passed' && test.status === 'expected' && test.results?.length === 1 && test.results[0].status === 'passed' && (test.results[0].retry || 0) === 0
   const handled = new Set()
 
@@ -68,6 +69,7 @@ export async function readPlaywrightReport(report, { check, cases, environment, 
       const context = JSON.parse(bytes)
       outcome.context = context
       // 只有附有真实未满足前提、没有执行失败的单次 skip 才是准备阻塞。
+      // 只有明确报告前提缺失且没有执行错误的跳过项才算阻塞，普通跳过不能抵扣验收。
       const blocked = context.result === 'blocked' && test.results?.length === 1 && last.status === 'skipped' && !(last.retry || 0) && !(last.errors || []).length
       if (blocked) outcome.status = 'blocked'
       if (context.environmentId !== environment.id || context.baseURL !== environment.baseURL) throw new Error('Wrong observed environment/baseURL')

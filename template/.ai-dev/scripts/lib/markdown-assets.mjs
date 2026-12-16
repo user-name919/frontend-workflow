@@ -126,7 +126,7 @@ export async function normalizeMarkdownAssets(inputPath, options = {}) {
       }
     }
   } catch {
-    // no usable manifest
+    // 没有可复用的清单，继续从原文提取资源。
   }
 
   const assetsDir = path.join(outDir, 'assets')
@@ -179,16 +179,16 @@ export async function normalizeMarkdownAssets(inputPath, options = {}) {
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
 
   const readme = [
-    '# Normalized markdown source',
+    '# 整理后的 Markdown 原文',
     '',
-    'This folder was produced by `normalize-markdown-assets.mjs`.',
+    '本目录由 `normalize-markdown-assets.mjs` 生成。',
     '',
-    `- Original file: \`${absoluteInput}\``,
-    `- Read **\`${cleanRelative}\`** for text/tables.`,
-    '- Read **`assets/*`** only when you need image content.',
-    '- Do **not** fully read the original file if it still contains `data:image` base64.',
+    `- 原始文件为 \`${absoluteInput}\``,
+    `- 阅读正文和表格时打开 **\`${cleanRelative}\`**。`,
+    '- 需要查看图片时再读取 **`assets/*`**。',
+    '- 如果原始文件仍含 `data:image` 的 Base64 数据，**不要**完整读取原文件。',
     '',
-    'Delete this whole folder (or the parent feature under `.ai-dev/features/<id>/`) when the requirement is done.',
+    '需求结束后，清理整个目录或其所属的需求目录 `.ai-dev/features/<id>/`。',
     '',
   ].join('\n')
   await writeFile(path.join(outDir, 'README.md'), readme, 'utf8')

@@ -1,7 +1,7 @@
 <!-- generated:from=artifacts/design/delivery.json;kind=acceptance;do-not-edit -->
 
-# Acceptance
+# 验收标准
 
-| ID | Requirement | Scenario | Expected evidence | Status |
+| 编号 | 关联需求 | 场景 | 预期证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| — | — | — | — | Fill via delivery.json then render-artifacts |
+| — | — | — | — | 填写 delivery.json 后运行 render-artifacts |

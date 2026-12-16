@@ -83,53 +83,55 @@ function excerptByIds(markdown, ids) {
     .filter(Boolean)
 }
 
+// 简报只投影当前任务所需的证据。依赖任务通过导出的接口协作，不带入它们的调试对话。
 function renderBrief({ task, requirements, acceptance, specExcerpts, planExcerpts, constraints, depInterfaces, searchRecords }) {
   const reqLines = requirements.map((req) => `- ${req.id}: ${req.statement || req.text || ''}`)
   const acLines = acceptance.map(
-    (item) => `- ${item.id}: Given ${item.given}; When ${item.when}; Then ${item.then}`,
+    (item) => `- ${item.id} 前提为${item.given}，当${item.when}时，预期${item.then}`,
   )
   const depLines = depInterfaces.length
     ? depInterfaces.map((item) => `- ${item.taskId}: ${item.contract}`)
-    : ['- none']
+    : ['- 无']
   const searchLines = searchRecords.length
     ? searchRecords.map(
         (item) =>
           `- query=${item.query}; method=${item.method}; paths=${(item.selectedPaths || []).join(', ')}; loc=${(item.sourceLocations || []).join(', ')}`,
       )
-    : ['- none recorded']
+    : ['- 暂无记录']
+
   return [
-    `# Task ${task.id}`,
+    `# 任务 ${task.id}`,
     '',
     task.title ? `${task.title}` : '',
     '',
-    '## Requirements',
+    '## 关联需求',
     ...reqLines,
     '',
-    '## Acceptance',
+    '## 验收标准',
     ...acLines,
     '',
-    '## Spec excerpts',
-    specExcerpts.length ? specExcerpts.join('\n\n') : '- none',
+    '## 规格摘录',
+    specExcerpts.length ? specExcerpts.join('\n\n') : '- 无',
     '',
-    '## Plan excerpts',
-    planExcerpts.length ? planExcerpts.join('\n\n') : '- none',
+    '## 计划摘录',
+    planExcerpts.length ? planExcerpts.join('\n\n') : '- 无',
     '',
-    '## Global constraints',
+    '## 全局约束',
     ...constraints.map((line) => `- ${line}`),
     '',
-    '## Dependency interfaces',
+    '## 依赖任务提供的接口',
     ...depLines,
     '',
-    '## Allowed files',
+    '## 允许改动的文件',
     ...(task.files || []).map((file) => `- ${file.operation}: ${file.path}`),
     '',
-    '## Verify',
+    '## 验证命令',
     ...(task.verify || []).map((cmd) => `- ${cmd.cwd ? "[" + cmd.cwd + "] " : ""}${cmd.command} ${(cmd.args || []).join(' ')}`.trim()),
     '',
-    '## Search records',
+    '## 检索记录',
     ...searchLines,
     '',
-    'Do not include other tasks’ debug chats. Do not invent product rules.',
+    '不得附带其他任务的调试对话，不得编造产品规则。',
     '',
   ]
     .filter((line, index, all) => !(line === '' && all[index - 1] === ''))
@@ -263,12 +265,12 @@ export async function prepareTask(featureDir, taskId, options = {}) {
     constraints: [
       ...(project ? ['当前项目 ' + project.id + '，工作空间相对路径 ' + project.path,
         project.description, project.conventions].filter(Boolean) : []),
-      'Only edit allowedFiles',
-      'Do not dispatch a reviewer',
-      'Do not invent product decisions',
-      'Keep unrelated dirty files unchanged',
-      `Maintain ${status.contextWiki.path} from confirmed sources and actual code before verification; record this feature ID and any bugfix root cause and change`,
-      'Add concise Chinese comments at changed business logic entry points and non-obvious branches or boundaries, explaining purpose and verified reasons; if none are appropriate, explain why in the review. Do not add line-by-line filler or invent business rules',
+      '只修改 allowedFiles 中列出的文件',
+      '实施者不得派发审核者',
+      '禁止编造产品决策',
+      '保留与本任务无关的未提交改动',
+      `验证前根据已确认来源和实际代码维护 ${status.contextWiki.path}，记录本次需求编号及缺陷修复的根因和改动`,
+      '为改动的业务入口、难懂的分支和边界补充简短中文注释，说明用途和已核实的原因。无需注释时，在审核中说明理由。禁止逐行复述或编造业务规则',
     ],
     depInterfaces,
     searchRecords,

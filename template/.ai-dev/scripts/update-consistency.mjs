@@ -88,7 +88,7 @@ export async function markArtifactChanged(rawChangeDir, artifact, options = {}) 
   }
 
   await mkdir(path.dirname(revisionPath), { recursive: true })
-  // Unique create — never overwrite an existing revision file.
+  // 修订记录必须独占创建，防止覆盖已有审计文件。
   try {
     const handle = await open(revisionPath, 'wx')
     try {

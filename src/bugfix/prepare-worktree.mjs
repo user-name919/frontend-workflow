@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Usage: node prepare-worktree.mjs <product-id> <repo-name>   -> prints the worktree path
+// 运行 node prepare-worktree.mjs <product-id> <repo-name>，标准输出为工作树路径。
 import { loadConfig, resolveHome } from './config.mjs'
 import { prepareWorktree } from './worktree.mjs'
 

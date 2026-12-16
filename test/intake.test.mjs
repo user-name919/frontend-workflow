@@ -142,6 +142,7 @@ test('renderIntake escapes pipes/newlines and is byte-stable', () => {
   const first = renderIntake(intake)
   const second = renderIntake(intake)
   assert.equal(first['artifacts/analysis/evidence.md'], second['artifacts/analysis/evidence.md'])
+  assert.match(first['artifacts/analysis/evidence.md'], /^# 证据台账$/m)
   assert.match(first['artifacts/analysis/evidence.md'], /generated:from=artifacts\/analysis\/intake\.json/)
   assert.match(first['artifacts/analysis/evidence.md'], /line1 line2 \\| pipe/)
 })

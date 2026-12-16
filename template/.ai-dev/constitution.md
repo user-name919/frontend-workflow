@@ -1,47 +1,46 @@
-# Team constitution
+# 团队工作约定
 
-## Scope discipline
+## 范围与职责
 
-- Implement only behavior owned by the current repository.
-- Classify backend processing, database work, external systems, and other repositories as separate ownership.
-- Do not invent product behavior to close document gaps.
+- 只实现当前仓库负责的行为。
+- 后端处理、数据库、外部系统和其他仓库的工作分别标明责任归属。
+- 不得为填补文档空白而编造产品行为。
 
-## Evidence
+## 证据
 
-- Preserve a source pointer for every material requirement.
-- Distinguish written requirements, user confirmations, code evidence, and inference.
-- Escalate conflicts and contract gaps before implementation.
-- `frontend-spec.md` is the developer-facing tech scheme byproduct of intake/delivery. Write mermaid flow and sequence diagrams; do not treat those diagrams as the ID ledger.
+- 每项重要需求都要保留原始来源的位置。
+- 区分书面需求、用户确认、代码证据和推断。
+- 实施前将冲突和契约缺口提交给相应负责人处理。
+- `frontend-spec.md` 是从 intake 和 delivery 派生的开发技术方案。用 Mermaid 编写流程图和时序图，编号以原始台账为准。
 
-## Changes
+## 代码变更
 
-- Preserve existing and unrelated changes in the developer's real project.
-- Make the smallest coherent change that satisfies approved requirements.
-- Match current architecture and style unless an approved plan explicitly changes them.
+- 保留开发者真实项目中已有的改动及无关改动。
+- 在完整满足已批准需求的前提下，尽量缩小改动范围。
+- 沿用当前架构与风格，除非已批准的计划明确要求调整。
 
-## Verification
+## 验证
 
-- Maintain the requirement's `.rag-context/<具体需求名称>.md` under the real project following `.ai-dev/requirement-context.md`; retain confirmed sources and unresolved questions, and compare the summary against final code before feature verification.
-- Add concise Chinese comments at changed core business entry points and non-obvious branches or boundaries, explaining responsibilities and verified reasons. If no comment is appropriate, explain the affected files and why in review. Avoid line-by-line narration and unsupported product explanations; update obsolete comments within the changed scope.
+- 按 `.ai-dev/requirement-context.md` 在真实项目中维护 `.rag-context/<具体需求名称>.md`，保留已确认来源与未决问题。需求级验证前，对照最终代码核实摘要。
+- 在改动过的核心业务入口、难懂的分支和边界处添加简短中文注释，说明职责和已核实的原因。无需注释时，在审核中说明涉及的文件及理由。避免逐行复述或编造产品解释，同步更新改动范围内已过时的注释。
+- 实施前明确验收所需的证据。
+- 优先采用可执行的检查，减少对模型自评的依赖。
+- 记录命令、结果、失败情况和未验证项。
 
-- Define acceptance evidence before implementation.
-- Prefer executable checks over model self-assessment.
-- Record commands, results, failures, and unverified items.
+## 人工权限
 
-## Human authority
+- `policy.mode` 默认为 `strict`，范围（scope）、规格（spec）、计划（plan）及最终交付（final）由人工批准。
+- `scope` 和 `final` **不得**委托自动化流程或独立审核自动放行。
+- 针对单个需求，人工只能通过 `workflow-control.mjs delegate` 提供真实的 `decisionRef`，明确将 `spec` 或 `plan` 中的一项或两项授权给 `delegated-review`。独立审核通过后记录在 `status.reviews` 中，禁止伪造 `approvals.*.approvedBy`。
+- 智能体不得代替人工编辑审批记录。
+- 提交、合并、推送、部署及向外部系统写入都需要明确授权。
+- 主智能体负责撰写产物和修改代码。满足已确认验收标准时，审核子智能体可以**放行当前任务**（见 `review-authority.md`）。这不代表批准 `scope` 或 `final`，也不得据此伪造 `approvals.*.approvedBy`。
+- 执行缺陷、可补充的证据缺口退回主智能体。产品、职责和契约问题交由人工处理。宿主按 `coordinator.md` 派发任务。有 Task 或子智能体工具时，用它们执行审核。仅在无法创建独立审核上下文时使用 `assisted`。
+- `prepare-review` 和 `review-delivery` 的契约校验通过不代表工作流门禁放行。用 `record-review` 记录前必须先适配结果。
 
-- Default `policy.mode` is `strict`: a human approves scope, spec, plan, and final.
-- `scope` and `final` are **never** delegated to automated or independent-review auto-release.
-- For a single feature, a human may explicitly authorize `delegated-review` for `spec` and/or `plan` only via `workflow-control.mjs delegate`, with a real `decisionRef`. Independent review pass is recorded under `status.reviews`, and must **not** forge `approvals.*.approvedBy`.
-- The agent must not edit human approval records on behalf of a human.
-- Commit, merge, push, deploy, and external writes require explicit authorization.
-- The main agent writes artifacts and code. A reviewer sub-agent may **release a task** when confirmed acceptance is met (`review-authority.md`). That is not a `scope`/`final` approval and does not forge `approvals.*.approvedBy`.
-- Execution defects and missing gatherable evidence go back to the main agent. Product, ownership, and contract gaps go to a human. Host dispatch follows `coordinator.md`. When Task / sub-agent tools exist, use them for review. `assisted` is only the fallback when a fresh reviewer context cannot be spawned.
-- `prepare-review` / `review-delivery` contract success is not a workflow gate and must be adapted before `record-review`.
+## 缺陷自动修复流程
 
-## Bug autofix track
-
-- The local bug auto-fix loop (`bug-autofix` skill) runs unattended. Within it, editing code in the dedicated `autofix/*` worktree, committing there locally, and notifying the bug owner through Yach are pre-authorized.
-- Human review happens after the notification: the owner verifies the commit and closes the bug.
-- Push, merge, PR, deploy, and changing the bug's status remain human-only.
-- A fix needs code evidence of the root cause. Without it, report instead of changing code.
+- 本地自动修复轮询（`bug-autofix` 技能）可无人值守运行。在该轮询内，已预先授权在 `autofix/*` 专用工作树中修改代码、提交到本地并通过 Yach 通知缺陷负责人。
+- 负责人收到通知后人工核验提交并关闭缺陷。
+- 推送、合并、发起合并请求、部署和修改缺陷状态仍由人工操作。
+- 修复前必须有能证明根因的代码证据。证据不足时只报告情况，不修改代码。

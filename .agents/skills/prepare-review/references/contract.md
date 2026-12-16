@@ -1,4 +1,4 @@
-# Review Contract v1
+# 审核契约 v1
 
 v1 保留供历史与普通静态审核读取；delivery v2 的 plan/task/final 使用 schemaVersion=2 的 packet/report。v2 沿用以下基本字段，并新增 packet.deliveryMaterialId（包内实际 delivery.json 材料 ID）；task 包还需 taskId。plan 检查覆盖每个 TC 的设计，task/final acceptance checks 必须有 caseId，方式与 delivery 中的用例一致（browser → test）。
 

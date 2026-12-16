@@ -1,9 +1,9 @@
 <!-- generated:from=artifacts/analysis/intake.json;kind=open-questions;do-not-edit -->
 
-# Open questions
+# 待确认问题
 
-| ID | Question | Why it blocks | Owner | Status | Decision evidence |
+| 编号 | 问题 | 阻塞的门禁 | 负责人 | 状态 | 决策依据 |
 | --- | --- | --- | --- | --- | --- |
 | — | — | — | — | — | — |
 
-Only questions that materially change scope, behavior, contracts, or verification belong here.
+只记录会实质影响范围、行为、契约或验证方式的问题。

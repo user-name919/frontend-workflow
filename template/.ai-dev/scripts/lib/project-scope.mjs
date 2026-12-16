@@ -2,6 +2,7 @@ import { ownerOf, validPath } from './workspace.mjs'
 import { StoreError } from './workspace-store.mjs'
 
 export function impactedProjects(projects, writes) {
+  // 从可写项目反向查找依赖它的项目。Set 遍历也会访问新加入的项，既覆盖间接依赖，又避免循环依赖重复入队。
   const affected = new Set(writes)
   for (const id of affected) {
     for (const project of projects) {
@@ -35,6 +36,7 @@ export function checkProjectScope(status, intake, delivery) {
     requireScope(writeProjects.includes(task.projectId), task.id + ': projectId outside writeProjects')
     for (const file of task.files || []) {
       if (file.path === status.contextWiki?.path) continue
+      // 先找文件所属的业务项目，再核对实际 Git 仓库，防止父目录的写权限越过子模块边界。
       const project = validPath(file.path) && ownerOf(projects, file.path)
       requireScope(project?.id === task.projectId && project.repositoryId === ownerOf(repositories, file.path)?.id,
         task.id + ': file outside project ' + task.projectId + ': ' + file.path)
@@ -56,12 +58,14 @@ export function checkProjectScope(status, intake, delivery) {
   for (const id of verifyProjects) {
     requireScope(final.some(c => c.projectIds.includes(id)), 'Missing final verification for ' + id)
   }
+  // 各项目单独通过，仍可能在跨项目协作时出错。至少一项最终验收须同时覆盖所有写入项目。
   if (new Set(writeProjects).size > 1) {
     requireScope(final.some(c => c.kind === 'acceptance' && writeProjects.every(id => c.projectIds.includes(id))),
       'Missing joint acceptance check for ' + writeProjects.join(', '))
   }
 }
 
+// 单项目命令默认在项目目录运行，跨项目命令默认从工作空间根目录启动。声明了 cwd 时沿用显式路径。
 export function checkDirectory(status, check) {
   if (!status.workspace || check.cwd || check.projectIds?.length !== 1) return check.cwd || '.'
   return status.workspace.projects.find(p => p.id === check.projectIds[0])?.path

@@ -1,4 +1,4 @@
-/** Execute approved checks and persist source-bound, per-case evidence. No model calls. */
+/** 运行已批准的检查，按用例保存与源码快照绑定的证据。这里不调用模型。 */
 import { checkDirectory, checkProjectScope } from './project-scope.mjs'
 import { execFile as execFileCallback } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -16,14 +16,14 @@ import { renderRunReview } from './acceptance-report.mjs'
 const execFile = promisify(execFileCallback)
 
 export function renderVerificationMarkdown(records) {
-  return ['# Verification (legacy command evidence)', '', '| Command | Result | Run |', '| --- | --- | --- |',
+  return ['# 验证记录（旧版命令证据）', '', '| 命令 | 结果 | 运行编号 |', '| --- | --- | --- |',
     ...records.map((record) => `| ${record.command} | ${record.status} | ${record.id} |`), '',
-    'These records do not establish v2 requirement acceptance. Upgrade the delivery and rerun.', ''].join('\n')
+    '旧版命令记录不能作为 v2 需求验收证据。请升级交付计划并重新执行。', ''].join('\n')
 }
 
 async function registerRun(featureDir, record, expectedVersion, actor) {
   const recordRef = `revisions/verifications/${record.id}/record.json`
-  // Complete bytes are durable before the ledger references them. A failed CAS is recoverable.
+  // 先写完整记录，再更新台账引用。即使并发写入导致版本冲突，恢复时也能读取完整结果。
   await writeJsonAtomic(path.join(featureDir, recordRef), record)
   return mutateFeature(featureDir, {
     expectedVersion,
@@ -36,6 +36,7 @@ async function registerRun(featureDir, record, expectedVersion, actor) {
       status: record.status, exitCode: record.exitCode, recordRef, recordDigest: digest(jsonBytes(record)),
       ...(record.reportPath ? { reportPath: record.reportPath } : {}),
     } }
+    // 只在运行结束时更新计数。首次失败触发修复，之后再次失败才计入返修轮次，环境阻塞保留原计数。
     if (record.schemaVersion === 2 && previousRun?.status === 'running' && record.status !== 'running') {
       const key = `${record.scope}:${record.taskId || 'feature'}:${record.checkId}`
       const previousFailures = draft.runtime.verificationRepairs?.[key]?.consecutiveFailures || 0
@@ -112,6 +113,7 @@ export async function runVerification(featureDir, input = {}, { onProgress } = {
     ...(v2 ? { reportPath: `revisions/verifications/${id}/report.html` } : {}),
     ...(v2 && check.kind === 'acceptance' ? { visualEvidenceVersion: 1 } : {}),
   }
+  // 先登记 running，再启动外部命令。进程中断后仍能找到本次运行，也不会误用上次的通过记录。
   const runningStatus = await registerRun(resolved, record, status.control.version, actor)
   onProgress?.({ phase: 'start', check, scope, taskId, environment, caseCount: check.caseIds?.length || 0 })
   const heartbeat = onProgress ? setInterval(() => onProgress({ phase: 'running', checkId: check.id, elapsedSeconds: Math.floor((Date.now() - Date.parse(record.startedAt)) / 1000) }), 30000) : null
@@ -171,6 +173,7 @@ export async function runVerification(featureDir, input = {}, { onProgress } = {
       record.summary = `Missing/invalid fresh report: ${error.message}`
     }
   }
+  // 即使测试自身通过，执行中代码或输入发生变化也无法确定验证的是哪个版本。
   const after = await verifySnapshot(resolved, before)
   record.outputSnapshotId = before.id
   if (!after.fresh) {
@@ -194,7 +197,7 @@ export async function runVerification(featureDir, input = {}, { onProgress } = {
   return record
 }
 
-/** Recover a durable completed run after CAS failure, or mark a stopped run interrupted. */
+/** 确认执行进程停止后，尝试接收已落盘的结果。无法验证时将本次运行标为中断。 */
 export async function recoverVerification(featureDir, input) {
   const { status, delivery } = await loadAcceptance(featureDir)
   if (input.confirmWorkerStopped !== true || !input.actor || !Number.isInteger(input.expectedVersion)) throw new StoreError('INVALID_REQUEST', 'Confirm the test process stopped and supply actor/expectedVersion')

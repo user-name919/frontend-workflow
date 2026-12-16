@@ -291,7 +291,7 @@ export async function inspectInterruptedTask(featureDir) {
       const loaded = await loadAttemptFiles(resolved, taskId, attemptId)
       storedResult = loaded.storedResult
     } catch {
-      // attempt files may be missing after a crash before prepare
+      // 准备阶段完成前进程可能中断，此时本次尝试的文件可能尚未落盘。
     }
   }
 

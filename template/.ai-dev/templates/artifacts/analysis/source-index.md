@@ -1,13 +1,13 @@
 <!-- generated:from=artifacts/analysis/intake.json;kind=source-index;do-not-edit -->
 
-# Source index
+# 来源索引
 
-| ID | Title | Type | Location/version | Availability | Notes |
+| 编号 | 标题 | 类型 | 位置与版本 | 可用性 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | Fill via intake.json then render-artifacts |
+| — | — | — | — | — | 填写 intake.json 后运行 render-artifacts |
 
-## Sanitization
+## 脱敏检查
 
-- [ ] Access tokens and credentials removed
-- [ ] Personal data minimized
-- [ ] Embedded images referenced without copying oversized Base64 content
+- [ ] 已移除访问令牌和凭据
+- [ ] 仅保留必要的个人数据
+- [ ] 已改用图片引用，避免复制过大的 Base64 数据

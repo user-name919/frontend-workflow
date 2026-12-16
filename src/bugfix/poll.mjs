@@ -21,6 +21,7 @@ export async function tick(rawHome, dependencies = {}) {
   }
 
   const locations = paths(home)
+  // 查询锁只覆盖拉取和入队。处理耗时缺陷时，下一次轮询仍能发现新单。
   const releaseQuery = await takeLock(locations.queryLock)
   if (!releaseQuery) return { state: 'querying' }
   let merged
@@ -73,6 +74,7 @@ export async function drainQueue(home, { log = console.log, now = () => new Date
       !Object.values(ledger.bugs).some(entry => entry.status === 'IN_PROGRESS')) {
     return { state: 'idle', ...merged }
   }
+  // 前面的空闲检查只用于快速返回。多个轮询可能同时通过检查，只有拿到处理锁的进程能领取任务。
   const releaseWorker = await takeLock(locations.lock)
   if (!releaseWorker) return { state: 'busy', ...merged }
 
@@ -111,6 +113,7 @@ export async function drainQueue(home, { log = console.log, now = () => new Date
       processed.push(bug.id)
       await updateLedger(home, current => { delete current.activity })
     }
+    // 同一轮最多补发每个缺陷一次。失败的通知留给后续轮询，避免一次耗尽重试次数。
     const attempted = new Set()
     for (;;) {
       const entry = await updateLedger(home, current => {

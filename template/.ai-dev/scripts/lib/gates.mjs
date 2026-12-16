@@ -95,7 +95,7 @@ function openBlockingQuestions(intake, gate) {
     if (gate === 'scope') {
       return (question.blocksGates || []).includes('scope')
     }
-    // spec and later: all unresolved blocking questions
+    // 从 spec 开始，检查所有尚未解决的阻塞问题。
     return true
   })
 }
@@ -166,7 +166,7 @@ export async function evaluateGate(featureDir, gate, options = {}) {
       }
       continue
     }
-    // Delegated independent pass may authorize spec/plan without forging approvals.*
+    // 明确授权后，规格或计划可凭独立审核通过，无需伪造人工审批字段。
     if (status.policy?.mode === 'delegated-review' && !gateAuthorized(status, upstream)) {
       errors.push(
         err(
@@ -202,7 +202,7 @@ export async function evaluateGate(featureDir, gate, options = {}) {
     if (looksLikePlaceholder(scopeText)) {
       errors.push(err('PLACEHOLDER_SCOPE', 'scope.md still contains placeholder content'))
     }
-    // Empty intake cannot pass scope
+    // 空的需求台账不能通过范围门禁。
     if (
       !intakeBundle.sources?.length ||
       !intakeBundle.requirements?.length
@@ -214,7 +214,7 @@ export async function evaluateGate(featureDir, gate, options = {}) {
         err('BLOCKING_QUESTION', `Unresolved blocking question ${question.id} blocks scope`, { artifact: question.id }),
       )
     }
-    // Ownership clarity: included requirements must not be UNKNOWN
+    // 纳入范围的需求必须明确职责归属，不能保留 UNKNOWN。
     for (const req of intakeBundle.requirements || []) {
       if (req.disposition === 'included' && req.ownership === 'UNKNOWN') {
         errors.push(err('UNKNOWN_OWNERSHIP', `included requirement ${req.id} has UNKNOWN ownership`, { artifact: req.id }))
@@ -296,7 +296,7 @@ export async function evaluateGate(featureDir, gate, options = {}) {
         errors.push(err(error.code || 'CONTEXT_WIKI_ERROR', error.message))
       }
     }
-    // P02: require execution evidence slots; do not invent passed results.
+    // 检查是否具备执行证据，不为缺失的结果补写通过状态。
     const taskResults = status.runtime?.taskResults || {}
     const deliveryBundle = await readJson(resolved, 'artifacts/design/delivery.json')
     if (deliveryBundle.schemaVersion === 2) {
@@ -351,7 +351,7 @@ export async function evaluateGate(featureDir, gate, options = {}) {
     if (changed.__error) {
       errors.push(err('MISSING_CHANGE_MANIFEST', 'changed-files.json is required for final'))
     } else if (!Array.isArray(changed.files) || changed.files.length === 0) {
-      // Empty patch may be valid only if tasks claim no code — still require explicit registration.
+      // 即使任务声明无需改动代码，空补丁也要有明确的变更登记。
       warnings.push(err('EMPTY_CHANGES', 'changed-files.json has no files; confirm intentional'))
     }
 
@@ -360,15 +360,15 @@ export async function evaluateGate(featureDir, gate, options = {}) {
       errors.push(err('PLACEHOLDER_VERIFICATION', 'verification.md still contains placeholder content'))
     }
     if (verification && /FAIL|failed|失败/i.test(verification) && !/all (checks )?passed/i.test(verification)) {
-      // Soft signal only if explicit failure markers without overall pass note.
+      // 只在列表项明确标记 FAIL 时阻止放行，避免把正文中描述失败场景的文字当作测试结果。
       if (/^\s*[-*].*\bFAIL\b/im.test(verification)) {
         errors.push(err('VERIFICATION_FAILED', 'verification.md reports failed checks'))
       }
     }
 
     if (!status.approvals?.final?.approvedBy) {
-      // final gate evaluation before human approval may still run structural checks;
-      // approval itself remains a separate control step.
+      // 人工批准前可先运行终审结构校验。
+      // 批准动作仍需通过单独的流程控制命令执行。
     }
   }
 

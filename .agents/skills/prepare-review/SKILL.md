@@ -1,6 +1,6 @@
 ---
 name: prepare-review
-description: Use when an SDD stage needs an independent review packet with source-backed acceptance criteria, version-bound materials, and explicit unresolved questions.
+description: 当规格驱动开发（SDD）的某个阶段需要准备独立审核包时使用。验收标准必须有来源，材料要绑定版本，未解决的问题要明确列出。
 ---
 
 # Prepare Review
@@ -46,24 +46,24 @@ Reviewer 发现遗漏标准、新测试结果或版本变化时，先补充对�
 
 在 prd-to-code 工作流内，按 `status.json.contextWiki.path` 将当前项目的 Wiki 作为 `implementation` 材料纳入 task/final 审核，并附真实来源与代码。task 请求必须要求 `SPEC-COVERAGE`、`CODE-QUALITY`，final 必须要求 `FINAL-TRACE`、`FINAL-QUALITY`；为 Wiki 和代码注释分别准备直接检查及证据映射。检查六部分、关联需求 ID、Bug 修复同步与关键业务入口/分支的中文注释；确无适合注释的代码要记录具体文件和原因。缺材料先补齐；不能把摘要当成确认需求或预写“最终代码核对通过”。
 
-## Local dashboard observations
+## 在本地看板记录技能活动
 
-When the dashboard observation script is available and your current sandbox permits writing to the project, report this skill's activity using the commands below. After starting, retain the returned `id` and finish the observation when this use of the skill ends or the agent stops:
+如果看板记录脚本可用，且当前沙箱允许写入项目，就用以下命令记录本次技能活动。启动后保存返回的 `id`，在技能使用结束或智能体停止时用它结束记录。
 
 ```sh
 node .ai-dev/scripts/record-observation.mjs start --skill prepare-review --feature-dir <feature-dir>
 node .ai-dev/scripts/record-observation.mjs finish --id <id> --project-root <project-root>
 ```
 
-If the feature has not been initialized yet, start the observation with `--project-root <project-root>` instead of `--feature-dir`; it remains a project-level activity. Do this before `init-change` so the initialization can be associated with the skill.
+需求尚未初始化时，在 `init-change` 之前启动记录，用 `--project-root <project-root>` 替换 `--feature-dir`。这样初始化操作能关联到本次技能活动，活动仍归属项目。
 
-When invoking workflow scripts while this skill is active, pass the returned observation ID explicitly as `WORKFLOW_SKILL_RUN_ID=<id>` in the command environment. For example:
+使用技能期间调用工作流脚本时，必须在命令环境中通过 `WORKFLOW_SKILL_RUN_ID=<id>` 显式传入返回的活动编号。
 
 ```sh
 WORKFLOW_SKILL_RUN_ID=<id> node .ai-dev/scripts/workflow-control.mjs <feature-dir> next
 ```
 
-Use the same explicit environment value when starting a nested skill observation. This establishes an Agent-reported parent relationship; never infer a relationship solely from timing. These records are Agent-reported, not proof of host-level skill execution. If the script is absent or writing is not allowed, continue without recording; never expand permissions or claim an observation was captured. A read-only reviewer must not write the observation.
+记录嵌套技能时也要显式传入同一个环境变量值，以便智能体上报父子关系。禁止仅凭时间推断关联。这些记录只能说明智能体上报了活动，不能证明宿主实际执行了技能。脚本不存在或没有写权限时，跳过记录并继续工作，不得扩大权限或声称已记录。只读审核者不得写入活动记录。
 
 ## 运行前提与验收证据
 

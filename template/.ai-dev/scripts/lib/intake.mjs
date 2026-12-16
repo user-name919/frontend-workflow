@@ -153,7 +153,7 @@ export function validateIntake(value) {
           ),
         )
       }
-      // Unavailable sources supporting included requirements are flagged for gates; still structural error if all sources unavailable.
+      // 部分来源不可用时交由门禁继续核对，范围内需求的来源全部不可用则直接报结构错误。
       const linkedSources = req.evidenceIds
         .map((id) => evidence.find((row) => row.id === id))
         .filter(Boolean)
@@ -245,17 +245,17 @@ export function renderIntake(value) {
   )
   const sourceIndex = [
     generatedHeader('source-index'),
-    '# Source index',
+    '# 来源索引',
     '',
-    '| ID | Title | Type | Location/version | Availability | Notes |',
+    '| 编号 | 标题 | 类型 | 位置与版本 | 可用性 | 备注 |',
     '| --- | --- | --- | --- | --- | --- |',
     ...sourceRows,
     '',
-    '## Sanitization',
+    '## 脱敏检查',
     '',
-    '- [ ] Access tokens and credentials removed',
-    '- [ ] Personal data minimized',
-    '- [ ] Embedded images referenced without copying oversized Base64 content',
+    '- [ ] 已移除访问令牌和凭据',
+    '- [ ] 仅保留必要的个人数据',
+    '- [ ] 已改用图片引用，避免复制过大的 Base64 数据',
     '',
   ].join('\n')
 
@@ -264,9 +264,9 @@ export function renderIntake(value) {
   )
   const evidenceMd = [
     generatedHeader('evidence'),
-    '# Evidence ledger',
+    '# 证据台账',
     '',
-    '| ID | Claim | Label | Source pointer | Repository pointer | Consequence |',
+    '| 编号 | 结论 | 证据标签 | 原文位置 | 仓库位置 | 影响 |',
     '| --- | --- | --- | --- | --- | --- |',
     ...evidenceRows,
     '',
@@ -279,13 +279,13 @@ export function renderIntake(value) {
     : ['| — | — | — | — | — | — |']
   const questionsMd = [
     generatedHeader('open-questions'),
-    '# Open questions',
+    '# 待确认问题',
     '',
-    '| ID | Question | Why it blocks | Owner | Status | Decision evidence |',
+    '| 编号 | 问题 | 阻塞的门禁 | 负责人 | 状态 | 决策依据 |',
     '| --- | --- | --- | --- | --- | --- |',
     ...questionRows,
     '',
-    'Only questions that materially change scope, behavior, contracts, or verification belong here.',
+    '只记录会实质影响范围、行为、契约或验证方式的问题。',
     '',
   ].join('\n')
 

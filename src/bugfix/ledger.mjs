@@ -19,7 +19,7 @@ export async function updateLedger(home, mutate) {
   })
 }
 
-// Pure merge of freshly fetched bugs into the ledger. Returns the ids that need work.
+// 把新查询结果合并到传入的台账中，分别返回新增、重新入队和转人工的缺陷编号。
 export function mergeFetched(ledger, items, { maxRounds = 2 } = {}) {
   const added = []
   const requeued = []
@@ -42,12 +42,14 @@ export function mergeFetched(ledger, items, { maxRounds = 2 } = {}) {
       added.push(item.id)
       continue
     }
+    // 用缺陷系统的更新时间去重。仍在排队的缺陷只刷新原文，不重复创建任务。
     if (entry.status === 'IGNORED' || entry.updatedAt === item.updatedAt) continue
     if (entry.status === 'QUEUED') {
       Object.assign(entry, { updatedAt: item.updatedAt, title: item.title, productId: item.productId })
       requeued.push(item.id)
       continue
     }
+    // 只有允许重开的状态才响应新反馈。达到轮次上限后保留历史并转人工，防止同一缺陷无限返修。
     if (!REOPENABLE.has(entry.status)) continue
     entry.updatedAt = item.updatedAt
     entry.title = item.title

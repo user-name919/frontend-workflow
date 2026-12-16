@@ -1,7 +1,7 @@
 <!-- generated:from=artifacts/design/delivery.json;kind=traceability;do-not-edit -->
 
-# Traceability
+# 需求追溯
 
-| Requirement | Evidence | Ownership | Code | Task | Acceptance | Result |
+| 需求 | 证据 | 职责归属 | 代码 | 任务 | 验收标准 | 结果 |
 | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | — | Fill via delivery.json then render-artifacts |
+| — | — | — | — | — | — | 填写 delivery.json 后运行 render-artifacts |

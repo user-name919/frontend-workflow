@@ -8,8 +8,8 @@ export const REVIEW_SYNC = 'artifacts/design/review-scheme-sync.json'
 export const REVIEW_SOURCES = ['artifacts/design/frontend-spec.md', 'artifacts/analysis/intake.json', 'artifacts/design/delivery.json', REVIEW_SCHEME]
 export const CONSISTENCY_CHECKS = ['scope', 'behavior', 'contracts', 'boundaries', 'technicalDecisions', 'noAddedRules']
 
-// Hashes prove version alignment, not semantic equivalence. The recorded checks
-// are evidence for a reviewer to independently inspect, never an approval.
+// 摘要只能证明参与比对的文件版本一致。
+// 审核者仍需独立核对语义，不能将比对记录当作审批结论。
 export async function reviewSchemeDigests(featureDir) {
   const digests = {}
   for (const relative of REVIEW_SOURCES) {
@@ -27,7 +27,7 @@ export async function validateReviewScheme(featureDir, recordOverride) {
     const intake = JSON.parse(await readFile(path.join(featureDir, REVIEW_SOURCES[1]), 'utf8'))
     const delivery = JSON.parse(await readFile(path.join(featureDir, REVIEW_SOURCES[2]), 'utf8'))
     if (!markdown.trim() || /\[TODO\]|TODO: fill|<!-- placeholder/i.test(markdown)) fail('REVIEW_SCHEME_PLACEHOLDER', '评审版仍为空或含占位符')
-    // Two separately labelled diagrams: architecture and business flow may both use flowchart.
+    // 架构图和业务流程图都可能使用 flowchart，需要分别标注并独立提供。
     for (const heading of ['架构图', '流程图']) {
       const section = markdown.split(/^## /m).find(part => part.split('\n')[0].trim() === heading)
       if (!section || !mermaidBodies(section).some(body => /^\s*(flowchart|graph)\b/m.test(body))) {

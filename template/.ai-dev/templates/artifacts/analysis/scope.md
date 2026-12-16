@@ -1,19 +1,19 @@
-# Scope
+# 需求范围
 
-## Target repository
+## 目标仓库
 
 [TODO]
 
-## In scope
+## 本次包含
 
 - [TODO]
 
-## Out of scope
+## 本次不包含
 
 - [TODO]
 
-## Ownership
+## 职责归属
 
-| Requirement | Category | Evidence | Repository action |
+| 需求 | 分类 | 证据 | 当前仓库的处理方式 |
 | --- | --- | --- | --- |
 | [TODO] | FRONTEND_BEHAVIOR/BACKEND_DATA/API_CONTRACT/CROSS_REPOSITORY/UNKNOWN | [TODO] | implement/reference/exclude/block |

@@ -1,64 +1,62 @@
-# Coordinator protocol
+# 主智能体协调流程
 
-The Node scripts compute the next action and persist records. They do **not** call a model.
+Node 脚本计算下一步并保存记录，不调用模型。宿主当前会话中的**主智能体**负责编写分析、规格、计划和代码。开发前由它核对材料并提交人工审批，不派审核者。**审核子智能体**检查实施任务和最终代码交付。放行、退回和转人工的权限见 `review-authority.md`。
 
-This host Agent is the **main agent**: it writes analysis/spec/plan and it changes code. It checks the pre-code materials and presents them for human approval without dispatching a reviewer. A **reviewer sub-agent** checks implementation tasks and the final code delivery. See `review-authority.md` for who may release, who returns to the main agent, and who goes to a human.
+## 运行模式
 
-## Mode
+- `autonomous-in-host` 表示宿主能为审核者创建独立的新上下文。Cursor 使用 Task 或子智能体工具执行审核，实施工作仍由主智能体完成。
+- `assisted` 仅用于无法创建独立审核上下文时。导出审核包供独立审核。在当前会话里改称审核者无法保证独立性。
 
-- `autonomous-in-host`: the host can spawn a **fresh reviewer** context. In Cursor this is the Task / sub-agent tool. Use it for review, not for writing the implementation.
-- `assisted`: only when a fresh reviewer context cannot be spawned. Export the packet. Renaming the current speaker is not independence.
+## 任务循环（T1 至 T4）
 
-## Loop (T1–T4)
+1. 运行 `workflow-control.mjs <feature> next`。修复 `COMPLETE` 需求的缺陷时，传入含 `{"intent":"bugfix"}` 的请求文件。收到 `start_follow_up` 后，用 `--follow-up <completed-id>` 初始化关联的新需求，沿用原 Wiki 继续处理。禁止修改或重开已完成的需求。
+2. 生成、实施、返修和收集证据都由**主智能体在当前会话执行**。用户明确要求修复进行中需求的缺陷时，调用 `prepare-task.mjs` 并传入 `--bugfix`。审核退回的 `repairing` 任务自动分类。
+3. 任务或最终交付返回 `dispatch_reviewer` 时，准备审核包，**先通知用户**审核子智能体即将启动，再立即通过 Task/spawn 调用 `sdd-reviewer`。不等用户指令。Node 不会启动子智能体。若派发前就停止，Cursor 的 stop 钩子可能追加一次提醒。
+4. 保存审核结果。任务 `pass` 表示审核子智能体已放行当前任务，可开始下一项。禁止自审。
+5. 遇到 `await_human`、`blocked` 或 `complete` 时停止。
 
-1. `workflow-control.mjs <feature> next`. For a new bugfix against a `COMPLETE` feature, pass a request file containing `{"intent":"bugfix"}`; on `start_follow_up`, initialize a new feature with `--follow-up <completed-id>` and continue with its original Wiki. Do not mutate or reopen the completed feature.
-2. If the action is generate / implement / repair / collect evidence: **do it here**. For an explicitly requested bugfix in an active feature, call `prepare-task.mjs` with `--bugfix`; reviewer-returned `repairing` tasks are classified automatically.
-3. If the action is `dispatch_reviewer` for a task or final code delivery: prepare the packet, **announce** that a review sub-agent is starting, then Task/spawn `sdd-reviewer` immediately. Do not wait for the user. Node does not spawn it; a Cursor stop hook may inject one follow-up if you stop first.
-4. Persist. On task `pass`, the sub-agent has released that task; start the next one. Do not self-review.
-5. Stop on `await_human`, `blocked`, or `complete`.
+审核者不修改业务代码，也不派发下一项实施任务。
 
-The reviewer never edits business code and never dispatches the next implementer.
+任务和最终验证均遵循 `.ai-dev/acceptance-review.md`。先说明触发时机、实际环境和业务场景，及时告知失败或阻塞原因，结束时给出结果表和本地报告链接。先展示业务测试结果，再展示审核结论。只有运行编号或 `pass` 不足以说明验收情况。如果浏览器测试安排在后续集成任务，汇报当前静态检查或材料检查时要说明安排。
 
-For task/final verification, follow `.ai-dev/acceptance-review.md`: announce the trigger point, actual environment and business scenarios, relay failures/blockers and finish with a readable result table and local report links. Show business test results before the review verdict; a run ID or `pass` alone is not a user-facing acceptance summary. If browser tests are scheduled for a later integration task, say so while reporting current lint/inspection results.
+## 下一步与记录方式
 
-## Action map
-
-| next type | Who | Persist with |
+| `next` 返回类型 | 执行者与动作 | 记录方式 |
 | --- | --- | --- |
-| generate_analysis / generate_spec / generate_plan | Main agent | `workflow-control transition` |
-| start_follow_up | Main agent initializes a linked bugfix feature | `init-change.mjs --follow-up <completed-id>` |
-| dispatch_implementer / repair | Main agent + `implementer.md` + `prepare-task.mjs` | `record-task-result start` then `accept` |
-| dispatch_reviewer | Fresh sub-agent + **review-delivery** + `review-authority.md` | `record-review adapt`, then `decide`, then `accept` if the workflow report validates |
-| verify | Main agent via `run-verification.mjs` with delivery v2 scope/checkId | Current per-case records, acceptance-results.json and verification.md |
-| await_human / blocked / complete | Stop | Human `approve` / `resume` / done |
+| generate_analysis / generate_spec / generate_plan | 主智能体生成分析、规格或计划 | `workflow-control transition` |
+| start_follow_up | 主智能体初始化关联的缺陷修复需求 | `init-change.mjs --follow-up <completed-id>` |
+| dispatch_implementer / repair | 主智能体按 `implementer.md` 和 `prepare-task.mjs` 实施或返修 | 先 `record-task-result start`，再 `accept` |
+| dispatch_reviewer | 新上下文中的子智能体按 **review-delivery** 和 `review-authority.md` 审核 | 依次执行 `record-review adapt`、`decide`，工作流报告校验通过后再 `accept` |
+| verify | 主智能体通过 `run-verification.mjs` 传入 delivery v2 的 scope 和 checkId | 保存当前各用例记录、acceptance-results.json 和 verification.md |
+| await_human / blocked / complete | 停止执行 | 等待人工 `approve`、`resume` 或结束 |
 
-After `decide`:
+执行 `decide` 后，按返回结果处理。
 
-| `escalateTo` | Main agent does |
+| `escalateTo` 与事件 | 主智能体的动作 |
 | --- | --- |
-| `none` / `review.passed` | Show `summary.md`. Accept. Run `next`. |
-| `main` / `review.returned` | Show why it failed. Fix or gather evidence. Do not ask the user. Re-review. |
-| `human` / `review.needs_human` | **Tell the user** the reason. Do not invent the product rule. |
+| `none` / `review.passed` | 展示 `summary.md`，接收结果并执行 `next`。 |
+| `main` / `review.returned` | 说明失败原因，直接修复或补证并再次送审，无需询问用户。 |
+| `human` / `review.needs_human` | **告知用户原因**，不得编造产品规则。 |
 
-## What still needs a human
+## 需要人工处理的事项
 
-- `scope` and `final` always need a human `approve`.
-- `spec` and `plan` need a human `approve` unless this feature was explicitly `delegate`d.
-- The normal pre-code path does not prepare independent review packets or dispatch sub-agents, including after stale materials are refreshed. Existing delegated decisions remain supported; delegation does not automatically start a reviewer.
-- Do not forge `approvals.*.approvedBy`.
-- Do not commit, push, open a PR, merge, or deploy unless the user asks.
+- `scope` 和 `final` 始终需要人工 `approve`。
+- `spec` 和 `plan` 默认需要人工 `approve`，除非该需求已明确执行 `delegate`。
+- 常规开发前流程不准备独立审核包，也不派子智能体，刷新过期材料后同样如此。已有授权仍有效，授权不会自动启动审核者。
+- 禁止伪造 `approvals.*.approvedBy`。
+- 未经用户要求，不得提交、推送、发起合并请求、合并或部署。
 
-## Review adapter (required)
+## 审核结果适配（必做）
 
 ```bash
 node .ai-dev/scripts/record-review.mjs <feature> adapt --request request.json --packet sealed-packet.json --report delivery-report.json
 node .ai-dev/scripts/record-review.mjs <feature> decide --request request.json --report workflow-report.json
 ```
 
-- Contract `ok` is not gate authorization.
-- `adapt` never sets `approvals.*.approvedBy`.
-- `self_check` cannot be stored as an independent pass.
+- 契约校验返回 `ok` 不代表门禁授权。
+- `adapt` 不会设置 `approvals.*.approvedBy`。
+- 不得把 `self_check` 记录为独立审核通过。
 
-## Recovery
+## 恢复中断的任务
 
-If a task is `running` with no accepted result, `inspect`, confirm the main agent's edit has stopped, then `recover` with `confirmWorkerStopped: true`.
+如果任务处于 `running` 且尚未接收结果，先执行 `inspect`，确认主智能体已经停止编辑，再用 `confirmWorkerStopped: true` 执行 `recover`。

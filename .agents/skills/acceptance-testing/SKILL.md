@@ -1,38 +1,38 @@
 ---
 name: acceptance-testing
-description: Design source-backed frontend acceptance cases and execute them through delivery v2, including undeployed backend contracts, fault injection, current-candidate evidence and requirement coverage review. Use within prd-to-code spec, plan, implementation and verification stages; not for inventing product rules or replacing final human approval.
+description: 根据原始依据设计前端验收用例，使用 delivery v2 执行，覆盖未部署的后端接口契约、故障注入、当前候选版本取证和需求覆盖审核。用于 prd-to-code 的规格、计划、实施和验证阶段。禁止借此编造产品规则或代替最终人工批准。
 ---
 
-# Requirement acceptance testing
+# 需求验收测试
 
-Read the active feature's intake/delivery, original PRD and confirmed decisions, repository test conventions, and `.ai-dev/workflow.md`. Use this skill inside the existing state chain; it does not add a new approval stage. Keep the actual project and its unrelated changes intact.
+阅读当前需求的 intake、delivery、原始产品需求文档（PRD）、已确认决策、仓库测试约定和 `.ai-dev/workflow.md`。在已有状态流程内使用本技能，不新增审批阶段。保留真实项目及其中无关的改动。
 
-For a design-only request with no active feature or explicitly limited inputs, use the supplied originals and produce a case-design draft without creating a workspace, moving state or claiming approval. Missing contract, fixture, test path or command fields stay explicitly `pending` in the draft, with the needed source/decision noted; do not fabricate a schema-valid delivery. This draft supports discussion, not gate admission. Once those facts are available, populate and validate the real delivery v2.
+如果只要求设计用例，且没有进行中的需求或明确限制了输入，就基于提供的原文输出用例草稿，不创建工作空间、不改变状态、不声称已获批准。缺失的契约、测试数据、测试路径或命令都要明确标为 `pending`，注明所需来源或决策。禁止为通过格式校验而虚构交付数据。草稿仅供讨论，不能用于门禁放行。事实齐备后再填写并校验正式的 delivery v2。
 
-## Design cases before implementation
+## 实施前设计用例
 
-At spec, write AC given/when/then and verification `test|manual|inspection`; render with `render-artifacts.mjs <feature> --phase spec`. Every expected business result must trace through AC → included FR → confirmed source/decision. Read original sources first; implementation helps locate entry points, not decide expected behavior.
+在 spec 阶段，按 given/when/then（前提、操作、结果）编写验收标准（AC），注明验证方式 `test|manual|inspection`，用 `render-artifacts.mjs <feature> --phase spec` 渲染。每项预期业务结果都要能从 AC 追溯到范围内的功能需求（FR），再追溯到已确认的来源或决策。先读原始来源，代码只用于定位入口，不能决定预期行为。
 
-At plan, read [case design](references/case-design.md) and the installed `.ai-dev/acceptance-testing.md` schema/commands. Populate delivery v2 testCases, environments, checks, task verifyIds and finalCheckIds. UI/network/navigation/storage behavior normally needs browser execution. Inspection proves document/source facts only. A manual case needs manualReason (human-judgment, physical-device or external-action), its concrete reason and sourceRefs; no existing test framework is not a manual exemption. Make the source-to-case mapping reviewable during the existing spec/plan review. Do not wait until code is complete to reverse-engineer expected outcomes.
+在 plan 阶段，阅读[用例设计](references/case-design.md)及已安装的 `.ai-dev/acceptance-testing.md` 中的数据格式和命令。填写 delivery v2 的 testCases、environments、checks、任务 verifyIds 和 finalCheckIds。界面、网络、导航和存储行为通常需要用浏览器执行。材料检查只能证明文档或源码事实。人工用例必须提供 manualReason（human-judgment、physical-device 或 external-action）、具体理由和 sourceRefs。缺少现成测试框架不能作为改用人工验收的理由。规格和计划评审时就要能核对来源与用例的对应关系，不能等代码完成后反推预期。
 
-If the source is ambiguous, preserve the question and its exact source. Search existing confirmed project rules before asking. Suggestions and conventional error handling are not confirmed requirements. An unresolved business choice cannot become a passing test oracle.
+来源含糊时保留问题及其原文位置。询问前先搜索项目中已确认的规则。建议和惯用错误处理方式不能视为已确认需求。未决的业务选择不能用作判定通过的依据。
 
-## Execute and collect evidence
+## 执行和取证
 
-Read [execution and failure handling](references/execution.md). Reuse project tests and runtime versions. Put executable tests/config/fixtures in the normal project test directory and declare their files in task scope. For browser checks, run actual UI and real application logic with the first supported adapter, complete Playwright JSON or the documented browser-json adapter for repeatable ego-browser scripts. Read `.ai-dev/test-runtime.md` for optional project runtime profiles, entry bindings, prerequisites and observed context. Discover setup during planning from repository evidence; prepare it before running cases. Keep runtime setup/check wrappers in declared project test files so routine environment repairs do not rewrite business acceptance in delivery. Existing unit/build/lint commands remain engineering checks.
+阅读[执行与失败处理](references/execution.md)。复用项目测试和运行时版本。将可执行测试、配置和测试数据放在项目常规测试目录，并在任务范围声明这些文件。浏览器检查按支持顺序选用首个可用适配器，运行真实界面和应用逻辑。使用完整的 Playwright JSON 报告，或按文档用 browser-json 适配器执行可重复运行的 ego-browser 脚本。阅读 `.ai-dev/test-runtime.md` 了解可选运行配置、入口绑定、前置条件和实测上下文。计划阶段根据仓库证据识别环境要求，运行用例前完成准备。将环境准备和检查的封装放在已声明的项目测试文件中，避免常规环境修复改写 delivery 中的业务验收。已有单元测试、构建和静态检查仍归类为工程检查。
 
-Run the current task's verifyIds with `scope=task`, taskId and running attemptId before submitting DONE. Cross-task scenarios can wait until feature verification. Run every finalCheckId with `scope=feature` in VERIFYING on the final candidate. The runner writes immutable run directories; only its actual records can support acceptance. Do not hand-edit records, fingerprints, status, or derived pass results.
+提交 DONE 前，使用 `scope=task`、taskId 和当前运行的 attemptId 执行本任务的全部 verifyIds。跨任务场景可留到需求级验证。在 VERIFYING 阶段对最终候选版本用 `scope=feature` 运行每个 finalCheckId。执行器写入不可变的运行目录，验收只能引用它的真实记录。禁止手改记录、指纹、状态或派生的通过结果。
 
-Read the installed `.ai-dev/acceptance-review.md` for per-expectation screenshots, the fixed local HTML report and user-facing updates. Announce the testing stage, actual environment and business scenarios before running. If a task only runs engineering checks, explicitly identify when its browser scenarios will run. Capture the actual visual state at each UI/navigation expectation, including failures where possible; link screenshotRefs in the raw observation. Report results in business language with passed/failed/blocked/unexecuted items and clickable local reports, not just run IDs or reviewer pass. Keep Mock, live and manual results separate.
+阅读已安装的 `.ai-dev/acceptance-review.md`，了解逐项截图、固定的本地 HTML 报告和向用户汇报的要求。运行前说明测试阶段、实际环境和业务场景。任务仅做工程检查时，明确何时执行浏览器场景。每个界面或导航预期都要截取实际画面，尽可能保留失败现场，并在原始观察记录中关联 screenshotRefs。用业务语言列出通过、失败、阻塞和未执行项，附可点击的本地报告。只提供运行编号或审核通过结论不够。模拟、真实联调和人工结果要分别呈现。
 
-For Chinese-language projects, give testCases and checks concise Chinese `title` values; keep machine IDs unchanged. Write prerequisites, steps, expected outcomes and actual observations in Chinese business language. Observations must contain measured page/request/data values, including failures; do not repeat the expectation or say only “assertions passed”. Keep original error stacks and identifiers in technical details. The report renderer does not translate arbitrary logs or infer missing facts. Improve old English observations by rerunning corrected tests, never editing sealed evidence.
+中文项目的 testCases 和 checks 使用简短中文 `title`，机器编号保持不变。前提、步骤、预期和实际观察都用中文业务语言描述。记录实测的页面、请求或数据值，包括失败时的值。禁止复述预期或只写“断言通过”。技术详情保留原始错误堆栈和标识符。报告渲染器不会翻译任意日志或推断缺失事实。要改进旧的英文观察，先修正测试再重新运行，禁止修改已封存的证据。
 
-Use the original sources and test code in the existing fresh-context reviewer packet. For v2 task/final acceptance, bind each check to its caseId and each passing browser check to a direct verificationRef. Ask the reviewer to look for omissions before reading the generated case list. Semantic coverage cannot be guaranteed by schema validation or a test count.
+将原始来源和测试代码放入已有的独立上下文审核包。v2 的任务和最终验收中，每个检查都要绑定 caseId，通过的浏览器检查还要直接关联 verificationRef。要求审核者先独立查找遗漏，再读生成的用例列表。格式校验和用例数量都无法保证业务语义覆盖完整。
 
-## Finish or repair
+## 完成或返修
 
-Read `workflow-control acceptance-status` and resolve each missing, failed, stale or flaky check. Fix established behavior, test setup or missing evidence under the current authorization, then rerun. Do not turn automation into manual/inspection or weaken expectations to escape a failure. If the approved contract/rule must change, update its source and follow existing consistency/review rules.
+查看 `workflow-control acceptance-status`，逐项处理缺失、失败、过期或不稳定的检查。在现有授权范围内修复已明确的行为、测试准备或证据缺口，再重新执行。禁止通过改成人工验收、材料检查或降低预期来绕过失败。已批准的契约或规则确需调整时，先更新来源，再遵循现有一致性和审核规则。
 
-Limit an unchanged failing repair cycle to the workflow policy's maxFixRounds (default 3); diagnose and report the remaining blocker rather than rerunning indefinitely. Preserve every failed attempt. For critical scenarios, use a temporary isolated copy to inject a business defect and verify failure at the intended assertion; launch/build errors do not count as detection.
+同一失败持续出现时，返修轮次不得超过策略中的 maxFixRounds（默认 3 次）。达到上限后诊断并报告剩余阻塞原因，避免无限重跑。保留每次失败记录。对关键场景，在隔离的临时副本中引入业务缺陷，验证目标断言确实失败。启动或构建失败不能证明测试发现了缺陷。
 
-Automatic readiness permits FINAL_REVIEW while planned manual cases remain pending. Record manual results only after actual user acceptance confirmation against the identified candidate, including the source reference, quoted decision, case/expectation IDs and per-precondition/per-expectation observations. Login, account selection and permission to test are setup consent, never acceptance. Agent-operated browser checks are browser evidence, never human confirmations. Missing populated data blocks that scenario; observing empty state does not pass populated rows/pagination/copy expectations. Preserve successful subcases separately. Re-seal and independently review new evidence before final approval. Mock readiness, live integration and manual/device results must remain distinguishable. No commit, publish, backend mutation or fabricated human confirmation follows from this skill.
+自动检查就绪后，即使计划内人工用例待执行，也可进入 FINAL_REVIEW。只有用户针对明确的候选版本实际确认验收后，才能记录人工结果。记录来源引用、决策原话、用例和预期编号，以及各前置条件和预期的实测结果。登录、选择账号和允许测试仅代表同意准备环境。智能体操作浏览器得到的是浏览器证据，不能作为人工确认。缺少有数据的样本时，对应场景应标为阻塞。观察到空态不能证明有数据时的列表行、分页或文案符合预期。单独保留已通过的子场景。最终批准前，重新封存新证据并独立审核。始终区分模拟环境就绪、真实联调、人工或设备测试结果。本技能不授权提交、发布、修改后端或虚构人工确认。

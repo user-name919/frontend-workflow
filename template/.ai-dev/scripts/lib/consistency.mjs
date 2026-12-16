@@ -37,7 +37,7 @@ export async function readGraph(featureDir) {
     try {
       return JSON.parse(await readFile(graphPath, 'utf8'))
     } catch {
-      // try next
+      // 当前位置没有可读的依赖图，继续查找下一个候选位置。
     }
   }
   throw new StoreError('MISSING_GRAPH', `artifact-graph.json not found for ${resolved}`)
@@ -135,12 +135,12 @@ export async function reconcileArtifacts(featureDir, options = {}) {
     } else if (!previous.generated && digest.generated && previous.sha256 && previous.sha256 !== digest.sha256) {
       changed.push(artifact)
     } else if (!previous.generated && digest.generated && !previous.sha256 && digest.sha256) {
-      // newly generated from empty — treat as change for downstream freshness
+      // 原本为空的文件首次生成内容时，也要标记受影响的下游产物。
       changed.push(artifact)
     }
   }
 
-  // Seed digests on first reconcile without bumping revision.
+  // 第一次核对只建立摘要基线，不增加修订号。
   if (!Object.keys(currentDigests).length && !changed.length) {
     return mutateFeature(
       resolved,
@@ -162,7 +162,7 @@ export async function reconcileArtifacts(featureDir, options = {}) {
   }
 
   if (!changed.length) {
-    // Refresh observed digests if identical set — no revision bump when nothing meaningful changed.
+    // 观察到的文件集合没有实质变化时只刷新摘要，避免重复生成修订记录。
     const same = TRACKED_ARTIFACTS.every((artifact) => {
       const prev = currentDigests[artifact]
       const next = observed[artifact]

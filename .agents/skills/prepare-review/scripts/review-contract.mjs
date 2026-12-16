@@ -240,8 +240,8 @@ export async function validateReport(p,r,root) {
   return errors
 }
 
-// This skill is also installed independently, so do not import code from the
-// target project. Observation is optional and must not change CLI output.
+// 审核技能也能独立安装，不能依赖目标项目的代码。
+// 看板记录是可选功能，不能改变命令行的输出。
 function observeContract(projectRoot, packetFile, action) {
   if (!projectRoot || !existsSync(path.join(projectRoot, '.ai-dev'))) return
   try {

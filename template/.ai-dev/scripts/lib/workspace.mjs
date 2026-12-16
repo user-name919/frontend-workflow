@@ -10,6 +10,7 @@ export async function gitText(cwd, ...args) {
   return stdout.replace(/\n$/, '')
 }
 
+// 子模块可以独立安装工作流。只有当前仓库缺少模板时才沿 Git 的父仓库关系向上找，避免误用普通上级目录。
 export async function workflowRoot(start) {
   let root = await realpath(await gitText(start, 'rev-parse', '--show-toplevel'))
   while (!await stat(path.join(root, '.ai-dev/templates')).then(s => s.isDirectory(), () => false)) {
@@ -21,6 +22,7 @@ export async function workflowRoot(start) {
 }
 
 export const contains = (dir, file) => dir === '.' || file === dir || file.startsWith(dir + '/')
+// 根项目与子项目可能同时包含同一文件。按最长路径匹配，让归属最具体的项目负责它。
 export function ownerOf(entries, file) {
   return entries.filter(item => contains(item.path, file)).sort((a, b) => (b.path === '.' ? 0 : b.path.length) - (a.path === '.' ? 0 : a.path.length))[0]
 }
@@ -70,6 +72,7 @@ export async function gitlinks(cwd) {
   })
 }
 
+// 未初始化的子模块也可能有空目录。核对 Git 实际工作树根目录，避免把父仓库的状态记到子模块名下。
 export async function repositoryRoot(root, repo) {
   const dir = path.resolve(root, repo.path)
   if (!validPath(repo.path) || await realpath(dir).catch(() => null) !== dir ||
@@ -86,6 +89,8 @@ export function parseChanges(output) {
     const line = entries[index]
     const status = line.slice(0, 2).trim()
     changes.push({ status, path: line.slice(3) })
+    // Git 的 -z 输出把目标路径放在前面，重命名和复制都会额外占用一个源路径。
+    // 只有重命名会移除旧文件，复制时源文件仍在。
     if (/[RC]/.test(status)) {
       const previous = entries[++index]
       if (status.includes('R') && previous) changes.push({ status: 'D', path: previous })
@@ -100,6 +105,7 @@ export async function inspectWorkspace(root) {
   async function visit(relative, parent, pin) {
     const spec = config?.repositories.find(repo => repo.path === relative)
     if (config && !spec) throw new Error('Missing repository in workspace.json: ' + relative)
+    // 没有显式配置时按相对路径生成稳定编号，切换分支或更新提交不会改变仓库身份。
     const id = spec?.id ?? (parent ? 'sub-' + createHash('sha256').update(relative).digest('hex').slice(0, 10) : 'root')
     const dir = await repositoryRoot(root, { path: relative })
     const [branch, baseCommit, status, links] = await Promise.all([
@@ -108,9 +114,12 @@ export async function inspectWorkspace(root) {
       gitText(dir, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'),
       gitlinks(dir),
     ])
+    // 父仓库只跟踪子模块指针，子模块内部的文件变化由下一层 visit 单独收集。
     const repo = { id, path: relative, branch: branch || null, baseCommit,
       initialChanges: parseChanges(status).filter(change => !links.some(link => link.file === change.path)) }
     if (parent) {
+      // parentCommit 取父仓库已提交的指针，indexCommit 取暂存区指针，baseCommit 取子模块实际检出的版本。
+      // 三者可能各不相同，后续快照需要分辨初始化前就存在的差异。
       const entry = await gitText(path.join(root, parent.path), '--literal-pathspecs', 'ls-tree', '-z', parent.baseCommit, '--', pin.file)
       Object.assign(repo, { parentId: parent.id, parentCommit: entry.match(/^160000 commit ([0-9a-f]+)\t/)?.[1] || null,
         indexCommit: pin.commit })
@@ -136,6 +145,7 @@ export async function inspectWorkspace(root) {
 export async function currentRepositories(status) {
   const root = status.project.root
   if (!status.workspace) return [{ ...status.project, id: 'root', path: '.', dir: root }]
+  // 后续操作沿用初始化时的项目归属。配置或嵌套关系变化时，旧范围不能直接套用到新布局。
   const { repositories, configDigest } = status.workspace
   validateEntries(repositories, 'repositories')
   if (configDigest !== (await workspaceConfig(root)).configDigest) {

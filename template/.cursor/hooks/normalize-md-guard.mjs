@@ -62,7 +62,7 @@ if (!filePath || !/\.md$/i.test(filePath)) {
   process.exit(0)
 }
 
-// Already-normalized `*-clean.md` under .ai-dev inbox/sources is always readable.
+// 已在 .ai-dev 收件箱或来源目录中整理好的 `*-clean.md` 可以直接读取。
 const normalized = filePath.replace(/\\/g, '/')
 if (
   normalized.includes('/.ai-dev/') &&

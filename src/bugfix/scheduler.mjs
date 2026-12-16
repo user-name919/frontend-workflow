@@ -44,7 +44,7 @@ function plistPath() {
   return path.join(os.homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`)
 }
 
-// The scheduler must point at a stable location, not the npx cache, so the runtime is copied into the user home.
+// npx 缓存可能被清理。把运行文件复制到用户目录，让定时任务始终指向稳定路径。
 async function copyRuntimeFiles(source, target) {
   await mkdir(target, { recursive: true })
   for (const entry of await readdir(source, { withFileTypes: true })) {
@@ -102,7 +102,7 @@ export async function startScheduler(home, config, platform = process.platform) 
       await writeFile(file, plist)
     } catch (error) {
       if (!['EACCES', 'EPERM'].includes(error.code)) throw error
-      // LaunchAgents is not writable for this user: load from the state directory instead.
+      // 当前用户无法写入 LaunchAgents，改从状态目录加载。
       note = `\n注意：${path.dirname(file)} 不可写，任务已从 ${locations.home} 加载，重启电脑后需重新执行 bugfix start。修复目录权限后可永久生效：sudo chown $(id -un) ${path.dirname(file)}`
       file = path.join(locations.home, `${LABEL}.plist`)
       await writeFile(file, plist)

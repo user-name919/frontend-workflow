@@ -254,7 +254,7 @@ export async function migrateFeature(featureDir) {
       }
     } catch (error) {
       if (error.code !== 'EEXIST') throw error
-      // Existing backup must not be overwritten.
+      // 保留首次备份，重复迁移时不能覆盖原始内容。
     }
 
     const migrated = migrateStatus(value)

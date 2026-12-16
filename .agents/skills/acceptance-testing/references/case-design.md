@@ -1,21 +1,21 @@
-# Source-backed case design
+# 从需求来源设计用例
 
-Begin with a source inventory: requirement section, confirmed behavior, unresolved choice and implementation scope. Generate a small behavior table before scripts. For each included behavior, state precondition/data, user action, observable result and the source that authorizes that result. Link it to existing FR/AC IDs; keep test case IDs stable across reruns.
+先整理需求章节、已确认行为、未决选择和实施范围。写脚本前，为范围内的行为列一张简表，逐项写明前置条件和数据、用户操作、可观察结果，以及支持该结果的来源。关联已有的功能需求（FR）和验收标准（AC）编号。重复执行时保持用例编号稳定。
 
-Separate stable IDs from readable names: `id: "TC-RECOVER"` can have `title: "请求失败后重试，展示新资料"`. Use the user's working language for titles, conditions, steps and expectations. Plan which actual values the script will collect for a readable observation: request count, displayed content, error text and current state. A translated claim of success without those observations is still insufficient evidence.
+固定编号与可读标题分开维护。例如 `id: "TC-RECOVER"` 可以搭配 `title: "请求失败后重试，展示新资料"`。标题、条件、步骤和预期使用用户的工作语言。提前确定脚本要采集的实际值，如请求次数、展示内容、错误文案和当前状态。缺少这些观察值时，即使把“测试通过”翻译成中文也不足以作为证据。
 
-Review applicable dimensions: success, pending, legitimate empty data, failure, recovery, boundaries, repeated actions and concurrency. This is a set of questions, not permission to invent requirements. A stated count or threshold needs below/at/above cases when those boundaries change behavior. Record why a dimension is inapplicable when that decision affects coverage.
+逐项考虑成功、等待中、正常空数据、失败、恢复、边界、重复操作和并发。这些维度供排查遗漏，不能用来编造需求。如果已明确的数量或阈值会改变行为，应覆盖小于、等于和大于阈值的情形。判定某个维度不适用且影响覆盖时，写明理由。
 
-Examples:
+## 怎样验证业务行为
 
-- “Failure permits retry”: inject the specified failure at the API boundary, assert error and usable recovery action, click it, assert a new contract-correct request and fresh response content, then assert the previous error is gone. Checking button presence alone is insufficient.
-- “No parallel request while loading”: hold the response pending, exercise repeated UI actions and count real intercepted requests. Testing only a helper does not prove that the UI uses it.
-- “Exit retains answered data”: exercise the exit flow and observe restored answers/persisted state from the real application; do not populate the target store immediately before asserting it.
+- **失败后允许重试**。在接口请求处注入指定故障，检查错误提示及恢复操作是否可用。点击后确认发出了符合契约的新请求，页面展示新响应的内容，旧错误提示消失。只检查按钮存在还不够。
+- **加载时不允许并行请求**。保持响应未返回，重复操作界面，统计实际拦截到的请求。只测工具函数无法证明界面调用了它。
+- **退出后保留已答数据**。在真实应用走完退出流程，观察恢复的答案或持久化状态。禁止在断言前直接向目标存储写入答案。
 
-Each expectation needs a precise observable (`ui`, `network`, `navigation`, `storage` or `document`) and value/state. Split cases when they require different methods or environments. An AC can have mock and live cases with distinct IDs; a mock pass cannot fulfill the live case. Keep all automated business cases required at feature scope, with optional task scope where dependencies exist.
+每项预期都要指定明确的观察对象（`ui`、`network`、`navigation`、`storage` 或 `document`）和具体值或状态。执行方式或环境不同时拆分用例。同一 AC 的模拟用例和真实联调用例使用不同编号，模拟通过不能抵扣真实联调。所有自动化业务用例在需求级都必须执行，依赖就绪时也可安排任务级执行。
 
-Use repository code to locate page, route, selectors, client timeout and existing test setup. Do not copy the implementation's conditions into an independent “expected” function. Assert user-visible behavior and contract effects, with web-first waiting. Data initialization may bypass the UI; the behavior under acceptance may not.
+通过仓库代码定位页面、路由、选择器、客户端超时设置和已有测试配置。不要照搬实现中的判断条件来编写所谓独立的预期函数。优先等待页面达到可观察状态，再断言用户可见行为和契约效果。初始化数据可以绕过界面，被验收的行为必须走真实界面。
 
-For coverage review give the reviewer original PRD/decisions/contracts and versions, delivery, then tests. The reviewer first enumerates confirmed behaviors independently, compares omissions/contradictions, and checks that assertions can distinguish a plausible wrong implementation. Report uncertainty rather than a percentage that implies semantic completeness.
+审核覆盖情况时，依次提供原始需求文档、决策、契约及其版本，随后提供 delivery 和测试代码。审核者先独立列出已确认行为，再查找遗漏和矛盾，并判断断言能否识别可能出现的错误实现。明确报告不确定之处，避免用百分比暗示语义已完全覆盖。
 
-Split materially different assertions into expectation IDs and distinct data scenarios (populated, empty, fault). Require the specific record state and account access, not merely any valid-looking ID. Map path/query/hash inputs to sourced fixture or query outputs; never invent IDs. A deliberate missing/invalid parameter is test input, not a reason for the common setup to skip the negative test.
+差异明显的断言要分配独立的预期编号，并拆分有数据、空数据、故障等场景。明确记录需要处于什么状态、账号需要哪些访问权限。只有格式看似正确的编号还不够。将 path、query 和 hash 输入绑定到有来源的测试数据或查询结果，禁止编造编号。刻意缺失或无效的参数本身就是测试输入，公共准备流程不能因此跳过反向用例。

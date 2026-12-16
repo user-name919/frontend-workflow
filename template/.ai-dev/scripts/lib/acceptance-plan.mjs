@@ -1,4 +1,4 @@
-/** Requirement acceptance definitions. Structural coverage is not semantic approval. */
+/** 校验需求验收计划的结构与覆盖关系。业务语义仍需独立核实。 */
 import path from 'node:path'
 
 const text = (value) => typeof value === 'string' && value.trim().length > 0
@@ -123,7 +123,7 @@ export function validateAcceptancePlan(delivery, phase = 'plan') {
   return { ok: errors.length === 0, errors }
 }
 
-/** Preserve old commands; leave unknown semantics as gaps for source-backed completion. */
+/** 迁移时保留旧命令，缺少依据的业务含义留待核实后补齐。 */
 export function draftDeliveryUpgrade(delivery) {
   if (delivery.schemaVersion !== 1) throw new Error('Only delivery v1 needs an upgrade draft')
   const draft = structuredClone(delivery)

@@ -34,7 +34,7 @@ async function writeAllOrNothing(featureDir, files) {
       await rename(from, to)
     }
   } finally {
-    // best-effort cleanup of staging leftovers
+    // 尽量清理临时文件，清理失败时保留原始错误。
     try {
       const { rm } = await import('node:fs/promises')
       await rm(staging, { recursive: true, force: true })

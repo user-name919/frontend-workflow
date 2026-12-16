@@ -104,6 +104,7 @@ export async function openQaRound(featureDir, input = {}) {
       draft.contextWiki = contextWiki
       draft.runtime.qaRounds = [...(draft.runtime.qaRounds || []), round]
       draft.runtime.activeTaskId = null
+      // 只重开缺陷涉及的任务。历史审核仍可查，新轮次的返修次数从零开始计算。
       for (const taskId of taskIds) {
         draft.runtime.taskResults[taskId] = {
           ...draft.runtime.taskResults[taskId], status: 'repairing', reviewStatus: null, fixRound: 0,
@@ -136,6 +137,7 @@ export async function recordQaRetest(featureDir, input = {}) {
   if (round.taskIds.some((id) => status.runtime?.taskResults?.[id]?.status !== 'passed' || status.runtime.taskResults[id].reviewStatus !== 'passed')) {
     throw new StoreError('QA_REPAIR_NOT_REVIEWED', 'All affected tasks need a current independent review before retest')
   }
+  // 测试人员确认的是整单候选版本。除核对代码外，还要比较本次验证的输入清单，避免沿用单任务或旧环境下的结果。
   const expected = await readSnapshot(resolved, input.expectedSnapshotId)
   const current = await captureVerificationSnapshot(resolved, delivery)
   if (expected.gate !== 'verification' || expected.taskId !== null || !(await verifySnapshot(resolved, expected)).fresh ||

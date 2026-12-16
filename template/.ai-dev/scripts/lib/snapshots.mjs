@@ -110,6 +110,7 @@ export async function computeProjectDigest(projectRoot, workspace) {
   if (workspace) {
     const repositories = []
     for (const repo of await currentRepositories({ project: { root: projectRoot }, workspace })) {
+      // 父仓库指针相同，子模块仍可能有本地修改。逐仓计算工作区摘要，再与父仓库暂存的指针一起纳入总摘要。
       const hash = await computeProjectDigest(repo.dir)
       if (!hash) throw err('PROJECT_DIGEST_UNAVAILABLE', repo.path)
       repositories.push({ id: repo.id, path: repo.path, indexCommit: repo.currentPin, ...hash })
@@ -173,7 +174,7 @@ export function defaultInputsForGate(gate, options = {}) {
     freshness: 'live',
   }))
 
-  // Plan: located source files are baseline evidence (implementation may change them later).
+  // 计划阶段定位的源码只作为基线，后续实施可以修改这些文件。
   for (const file of options.projectFiles || []) {
     inputs.push({
       space: 'project',
@@ -211,6 +212,7 @@ export async function captureSnapshot(featureDir, options = {}) {
   }))
 
   if (status.workspace && gate === 'final') {
+    // 终审要同时核对总清单和各仓库补丁。即使调用方自定义了输入，也须跟踪这些文件的当前内容。
     const required = ['artifacts/coding-changes/changed-files.json', 'artifacts/coding-changes/changes.patch',
       ...repositoryArtifacts(status).map(file => file.path)]
     for (const file of required) {

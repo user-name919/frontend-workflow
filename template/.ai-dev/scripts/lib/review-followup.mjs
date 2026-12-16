@@ -65,7 +65,7 @@ export async function scanReviewPendingFeatures(projectRoot) {
       const key = reviewPendingKey(status)
       if (key) pending.push({ featureDir: path.join(featuresRoot, name), status, key })
     } catch {
-      // skip unreadable workspaces
+      // 跳过无法读取的工作空间，继续检查其他需求。
     }
   }
   return pending

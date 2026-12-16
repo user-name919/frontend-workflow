@@ -4,8 +4,8 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { REVIEW_SYNC, reviewSchemeDigests, validateReviewScheme } from './lib/review-scheme.mjs'
 
-// The Agent writes both documents and supplies its comparison evidence.
-// This command binds that evidence to current bytes; it does not rewrite prose or approve a gate.
+// 两份方案及比对证据都由智能体编写。
+// 该命令只将证据绑定到当前文件内容，不改写正文，也不批准门禁。
 try {
   const [featureDir, action, flag, request, ...extra] = process.argv.slice(2)
   if (!featureDir || !['seal', 'check'].includes(action) || extra.length ||

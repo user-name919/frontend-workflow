@@ -22,7 +22,7 @@ function verifyNotesFile(home, repoName) {
   return path.join(paths(home).repoNotes, repoName, 'verify-notes.json')
 }
 
-// The script, not the agent, persists what was learned about running and verifying a repository.
+// 由脚本统一保存仓库的运行与验证经验，后续修复可以复用同一份记录。
 export async function saveVerifyNotes(home, repoName, bugId, learned, now = new Date()) {
   if (!learned || typeof learned !== 'object' || Array.isArray(learned)) return false
   const file = verifyNotesFile(home, repoName)
@@ -93,7 +93,7 @@ async function writeContext(home, config, entry, mode, run) {
   return directory
 }
 
-// Runs the configured agents in priority order until one produces `outputFile`.
+// 按配置的优先级尝试各智能体，直到取得可接受的 outputFile。
 async function runWithFallback(home, config, entry, mode, outputFile, accept, execution) {
   const directory = await writeContext(home, config, entry, mode, execution)
   await rm(outputFile, { force: true })
@@ -116,7 +116,7 @@ async function runWithFallback(home, config, entry, mode, outputFile, accept, ex
       cwd: directory,
       timeoutMs: config.agentTimeoutMinutes * 60000,
       logFile: execution?.logFile(attempt) || path.join(directory, 'agent.log'),
-      // Helper scripts the agent runs must resolve the same state directory as this run.
+      // 把本次运行的状态目录传给辅助脚本，避免它们误读默认目录中的另一份台账。
       env: { ...process.env, FRONTEND_WORK_FLOW_HOME: home }
     })
     await execution?.event('checking_result', { agent, attempt })

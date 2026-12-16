@@ -74,7 +74,7 @@ test('setup includes the local dashboard and recorder in a business project', as
   assert.match(await readFile(path.join(fixture.projectDir, '.ai-dev/scripts/dashboard.mjs'), 'utf8'), /127\.0\.0\.1/)
   assert.match(await readFile(path.join(fixture.projectDir, '.ai-dev/scripts/lib/monitor-events.mjs'), 'utf8'), /startActivity/)
   assert.match(await readFile(path.join(fixture.projectDir, '.ai-dev/scripts/context-wiki.mjs'), 'utf8'), /contextWikiCommand/)
-  assert.match(await readFile(path.join(fixture.projectDir, '.agents/skills/prd-to-code/SKILL.md'), 'utf8'), /bug fixes to features managed by this workflow/)
+  assert.match(await readFile(path.join(fixture.projectDir, '.agents/skills/prd-to-code/SKILL.md'), 'utf8'), /修复本工作流管理的功能缺陷，包括已完成的需求/)
   assert.ok((await readFile(path.join(fixture.projectDir, '.ai-dev/dashboard/vendor/markdown-it.min.js'))).length > 1000)
   assert.ok((await readFile(path.join(fixture.projectDir, '.ai-dev/dashboard/vendor/mermaid.min.js'))).length > 1000)
 })

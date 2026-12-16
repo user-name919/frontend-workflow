@@ -1,6 +1,6 @@
 /**
- * Best-effort local observations for the dashboard. They are separate from the
- * workflow ledger: a missing observation must never block the actual work.
+ * 看板活动记录独立于工作流台账。
+ * 本地记录失败时仍要允许实际任务继续。
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -53,7 +53,7 @@ function findProjectRoot(start) {
   return current
 }
 
-/** Only an explicitly passed, still-running observation can establish a parent. */
+/** 只有显式传入且仍在运行的活动才能作为父活动。 */
 function explicitSkillParent(projectRoot, featureId) {
   const id = process.env.WORKFLOW_SKILL_RUN_ID
   if (!ID.test(id || '')) return null
@@ -65,7 +65,7 @@ function explicitSkillParent(projectRoot, featureId) {
   } catch { return null }
 }
 
-/** Only attach a feature when its path identifies a real workflow workspace. */
+/** 路径指向有效的需求工作空间时才关联需求，防止把普通目录识别成需求。 */
 export function traceContext(featureDir, fallbackRoot = process.cwd()) {
   if (!featureDir || typeof featureDir !== 'string') return { projectRoot: path.resolve(fallbackRoot), featureId: null }
   const resolved = path.resolve(fallbackRoot, featureDir)
@@ -76,7 +76,7 @@ export function traceContext(featureDir, fallbackRoot = process.cwd()) {
   return { projectRoot: resolved.slice(0, position) || path.parse(resolved).root, featureId: safeToken(featureId) }
 }
 
-/** Begin a single independent activity; disk errors are intentionally ignored. */
+/** 记录独立活动。磁盘写入失败只影响看板，不中断调用方。 */
 export function startActivity(options = {}) {
   const context = traceContext(options.featureDir, options.projectRoot || process.cwd())
   const projectRoot = options.projectRoot ? path.resolve(options.projectRoot) : context.projectRoot
@@ -134,7 +134,7 @@ export function startActivity(options = {}) {
   }
 }
 
-/** Instrument only direct CLI invocations; importing a module is not an execution. */
+/** 只记录命令行直接启动的脚本，避免模块导入时重复计数。 */
 export function traceCli(component, options = {}) {
   const args = process.argv.slice(2)
   let featureDir = options.featureDir
@@ -172,7 +172,7 @@ export function updateCurrentTrace(values) {
   activeProcess?.update(values)
 }
 
-/** Agent-reported skill activity is explicitly distinct from host observations. */
+/** 区分智能体主动上报的技能活动与宿主观测到的活动。 */
 export function startSkillObservation(projectRoot, featureDir, skill, taskId) {
   if (!SKILLS.has(skill)) throw new Error('Unknown workflow skill')
   const context = traceContext(featureDir, projectRoot)

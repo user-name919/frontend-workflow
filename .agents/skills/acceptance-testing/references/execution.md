@@ -1,32 +1,38 @@
-# Backend availability and fault tests
+# 后端可用性与故障测试
 
-Use a fresh isolated browser context for each case, deterministic fixture/reset logic and the real app entry. A webServer should start the current checkout and fail on conflicting ports; an HTTP 200 from an unrelated existing server does not identify the candidate. Configure traces/screenshots in WORKFLOW_VERIFICATION_DIR so outputs do not change source snapshots. Complete JSON output must include passed tests.
+每个用例使用全新隔离的浏览器上下文、可重复的测试数据和重置逻辑，并从真实应用入口进入。webServer 应启动当前检出的代码，端口冲突时直接失败。其他服务返回 HTTP 200 无法证明运行的是候选版本。将追踪文件和截图输出到 WORKFLOW_VERIFICATION_DIR，避免改变源码快照。完整的 JSON 输出必须包含通过的测试。
 
-Follow the installed `.ai-dev/acceptance-review.md`: capture each asserted visual state under the current run's screenshots/<caseId>/ and bind PNG paths through expectationResults[].screenshotRefs. The helper saves the actual browser output; it does not establish the assertion. Capture before leaving the state and preserve the failure view in finally when possible. Generic final-page screenshots do not prove all earlier steps. Keep the report and images in the run directory, including unsuccessful attempts.
+按项目已安装的 `.ai-dev/acceptance-review.md`，在本次运行的 `screenshots/<caseId>/` 下保存每项视觉断言对应的画面，通过 `expectationResults[].screenshotRefs` 绑定 PNG 路径。辅助函数只保存真实浏览器画面，断言仍由测试完成。离开当前状态前截图，尽可能在 finally 中保留失败现场。只截最后一页无法证明之前的所有步骤。报告和图片都保存在本次运行目录中，失败记录也要保留。
 
-For an undeployed endpoint, confirm the method/path/parameters/response contract first, freeze its local file and digest, and fulfill only that endpoint directly. `route.fetch()` still requires a reachable server and is unsuitable for an undeployed endpoint. Older reachable APIs may remain real, but label this environment contract-mock and enumerate every replacement. Do not fabricate a response contract from frontend implementation.
+## 未部署的接口
 
-Define mock rule IDs with exact method/URL and fixture. Attach acceptance-context containing actual environmentId, baseURL, registered mock IDs and observed hit counts. Assert the fault really happened and attach evidence after the case. A rule with zero hits is missing setup evidence, even if a generic error banner appears. Never change production/test service state just to inject a frontend failure.
+先确认请求方法、路径、参数和响应契约，固定本地契约文件及摘要，只对该接口直接返回模拟响应。`route.fetch()` 仍依赖可访问的服务器，不适用于未部署的接口。可访问的旧接口可以继续使用真实服务，但环境要标为 contract-mock，并逐项列出替换内容。禁止从前端实现反推响应契约。
 
-Use confirmed behavior to select faults:
+为模拟规则指定编号、精确的请求方法、地址和测试数据。附上 acceptance-context，包含实际 environmentId、baseURL、注册的模拟规则编号和实测命中次数。断言故障确实发生，用例结束后附上证据。规则命中次数为零时，即便出现通用错误提示，也缺少环境配置生效的证据。禁止为注入前端故障而改变生产或测试服务状态。
 
-| Fault | How to exercise it | What to observe |
+根据已确认的行为选择故障类型。
+
+| 故障 | 触发方式 | 观察重点 |
 | --- | --- | --- |
-| HTTP failure | fulfill actual request with 500/503 | error, loading ends, authorized recovery path |
-| Business error in 200 | contract-valid failure code/body | business failure, no false success |
-| Client timeout | hold request beyond the actual client timeout | application timeout/fallback; runner timeout is a failure |
-| Network failure | abort the matching request | appropriate fallback and later recovery |
-| Empty response | return contract-valid empty data | empty state, distinguished from error |
-| Partial failure | fail one specified subrequest | unaffected content and confirmed partial fallback |
+| HTTP 请求失败 | 对真实请求返回 500/503 | 错误提示、加载结束、已确认的恢复路径 |
+| 状态码 200 但业务失败 | 返回契约允许的失败码和响应体 | 展示业务失败，不能误报成功 |
+| 客户端超时 | 暂缓响应，超过实际客户端超时时间 | 应用自身的超时或降级行为，测试执行器超时算失败 |
+| 网络失败 | 中止匹配的请求 | 对应的降级和后续恢复行为 |
+| 空响应 | 返回符合契约的空数据 | 正常空态，与错误状态区分 |
+| 部分失败 | 让指定的子请求失败 | 未受影响的内容和已确认的局部降级行为 |
 
-Do not invent authorization redirects, retry counts, wording or empty-state rules where the PRD/project rules leave them undecided. Browser routing may not capture service workers/native bridges; disable service workers only when appropriate for the tested scope, or use a suitable adapter/manual device case and report the limitation.
+需求文档或项目规则未明确时，禁止编造授权跳转、重试次数、文案或空态规则。浏览器路由可能无法捕获 Service Worker 或原生桥接请求。只有测试范围允许时才禁用 Service Worker，否则选用合适的适配器或人工设备用例，并报告限制。
 
-For live integration use a separate environment/check with response replacement disabled, an identifiable service and resettable test data. Never fall back to a mock after a live failure. A malformed live response must expose contract failure, not trigger automatic fixture changes. A frontend preview with automation-only route handlers does not supply mocks to the developer's manual browser; use the project's supported dev mock/proxy if preview is needed.
+## 真实联调与运行恢复
 
-The runner binds inputs before execution and checks them afterward and at admission. A new failed/interrupted run supersedes old success. Flaky after retry is not stable pass. For a crashed worker, establish it has stopped before `recover-verification`; preserve and recover a completed durable record after a ledger conflict rather than rerunning side effects.
+真实联调使用独立环境和检查项，禁用响应替换，确保服务可识别、测试数据可重置。真实联调失败后禁止回退到模拟环境。真实响应格式错误时要暴露契约问题，不能自动改测试数据。只在自动化环境注册的路由处理器无法为开发者手动打开的预览页面提供模拟响应。需要预览时使用项目支持的开发模拟服务或代理。
 
-For a local negative control, copy the fixture into a temporary Git project, make one meaningful defect, execute the same cases, and record the failing case/expectation. Compare with the correct baseline and restore only the temporary copy. Do not mutate the user's checkout or use an unavailable build as proof the business test is effective.
+执行器运行前绑定输入，运行后和准入时再次核对。新的失败或中断记录会取代旧的成功记录。重试后结果不稳定不能算稳定通过。执行进程崩溃时，先确认它已停止再执行 `recover-verification`。台账冲突时，保留并恢复已经完成且落盘的记录，避免重复执行产生副作用。
 
-For reusable runtime setup, read `.ai-dev/test-runtime.md`. Main applications are optional declared services. Confirm the current checkout and effective environment, complete project login, then resolve entry inputs and check case prerequisites. If setup is unavailable, emit blocked with the precise missing prerequisite; do not consume defect-repair rounds or silently switch environments. Report actual safe entry URL, binding sources, service/prerequisite observations and every expectation. Keep tokens out of config, console, reports and screenshots.
+做本地反向验证时，将样例复制到临时 Git 项目，引入一个有业务意义的缺陷，执行同一组用例，记录失败的用例和预期。与正确基线比较，只恢复临时副本。禁止修改用户工作区，构建不可用也不能证明业务测试有效。
 
-For ego-browser, use its documented TaskSpace and Page API and the browser-json adapter. A project test module must repeat real UI actions and derive assertions from DOM/network observations. Do not call application event handlers or write application stores to simulate the behavior being tested. Failure injection replaces confirmed API responses at their request boundary, with real hit counts. Live runs never replace responses.
+## 复用运行环境
+
+阅读 `.ai-dev/test-runtime.md`。主应用可按需声明为服务。确认当前检出的版本和实际环境，完成项目登录，再解析入口参数并检查用例前提。无法就绪时返回 blocked，明确缺失的条件，不消耗缺陷返修轮次，不擅自切换环境。报告脱敏后的实际入口地址、绑定来源、服务及前置条件实测结果和每项预期。配置、控制台、报告和截图均不得包含令牌。
+
+使用 ego-browser 时，遵循文档中的 TaskSpace、Page API 和 browser-json 适配器约定。项目测试模块必须重放真实界面操作，依据页面元素和网络观察结果断言。禁止直接调用应用事件处理器或写入应用状态来模拟受测行为。注入故障时，在请求边界替换已确认的接口响应并记录真实命中次数。真实联调绝不替换响应。

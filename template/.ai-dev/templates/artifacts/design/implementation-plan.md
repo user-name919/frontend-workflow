@@ -1,19 +1,19 @@
-# Implementation plan
+# 实施计划
 
-## Current code path
+## 当前代码执行路径
 
 [TODO]
 
-## Intended changes
+## 计划改动
 
-| Requirement | File/symbol | Change | Verification |
+| 需求 | 文件与代码符号 | 改动 | 验证方式 |
 | --- | --- | --- | --- |
 | FR-001 | [TODO] | [TODO] | [TODO] |
 
-## Files explicitly not changed
+## 明确不改动的文件
 
 - [TODO]
 
-## Risks and rollback
+## 风险与回滚方案
 
 - [TODO]

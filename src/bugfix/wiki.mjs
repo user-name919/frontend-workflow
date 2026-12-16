@@ -50,7 +50,7 @@ function notesSection(notes) {
   return lines.join('\n')
 }
 
-// Regenerates the human-reviewable wiki from the ledger and verification notes.
+// 根据缺陷台账和验证笔记重新生成供人工核查的 Wiki。
 export async function renderWiki(home, config) {
   const directory = wikiDir(home)
   await mkdir(directory, { recursive: true })

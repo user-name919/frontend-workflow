@@ -170,6 +170,7 @@ export async function recordCodeChanges(rawFeatureDir, rawPaths, options = {}) {
   const undeclaredChanges = []
   const repositories = []
   for (const repo of repos) {
+    // 总清单使用工作空间路径。生成补丁时切到各自的仓库和基线，避免两个项目的同名文件混在一起。
     const owned = files.filter(file => file.repo === repo)
     const tracked = owned.filter(file => file.status !== 'added').map(file => file.local)
     const sections = []
@@ -188,6 +189,7 @@ export async function recordCodeChanges(rawFeatureDir, rawPaths, options = {}) {
       ...(status.workspace ? ['--ignore-submodules=all'] : []))
     const dirty = parseChanges(porcelain).map(change => change.path)
     if (status.workspace) {
+      // 提交后 git status 可能已干净，还要比较初始化时的提交与当前 HEAD，才能发现未声明但已提交的文件。
       const committed = await gitText(repo.dir, 'diff', '--name-only', '--no-renames', '--ignore-submodules=all', '-z', repo.baseCommit, 'HEAD')
       dirty.push(...committed.split('\0').filter(Boolean))
     }

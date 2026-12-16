@@ -275,7 +275,7 @@ export function validateDelivery(intake, delivery, options = {}) {
     }
   }
 
-  // Path checks are async-capable via validateDeliveryAsync; sync API skips FS unless caller pre-validated.
+  // 文件存在性与路径边界由异步入口 validateDeliveryAsync 核对，同步校验只处理结构。
   if (options.checkPaths === false) {
     // no-op
   }
@@ -321,8 +321,7 @@ export function renderDelivery(intake, delivery, taskResults = {}, options = {})
   const phase = options.phase || 'plan'
   const validation = validateDelivery(intake, delivery, { phase, checkPaths: false })
   if (!validation.ok) {
-    // Allow rendering during early drafting only when explicitly forced by caller;
-    // default: refuse partial overwrite of views.
+    // 先校验完整输入，防止只覆盖部分视图后，任务表和追溯表引用不同版本。
     const error = new Error(validation.errors.map((item) => item.message).join('; '))
     error.code = 'INVALID_DELIVERY'
     error.errors = validation.errors
@@ -334,9 +333,9 @@ export function renderDelivery(intake, delivery, taskResults = {}, options = {})
   )
   const acceptanceMd = [
     generatedHeader('acceptance'),
-    '# Acceptance',
+    '# 验收标准',
     '',
-    '| ID | Requirement | Scenario | Expected evidence | Status |',
+    '| 编号 | 关联需求 | 场景 | 预期证据 | 状态 |',
     '| --- | --- | --- | --- | --- |',
     ...acceptanceRows,
     '',
@@ -350,19 +349,19 @@ export function renderDelivery(intake, delivery, taskResults = {}, options = {})
     return [
       `## ${escapeCell(task.id)} ${escapeCell(task.title)}`,
       '',
-      `- Requirements: ${(task.requirementIds || []).map(escapeCell).join(', ')}`,
-      `- Acceptance: ${(task.acceptanceIds || []).map(escapeCell).join(', ')}`,
-      `- Allowed files: ${(task.files || []).map((file) => `${file.operation}:${file.path}`).map(escapeCell).join(', ')}`,
-      `- Depends on: ${(task.dependsOn || []).length ? task.dependsOn.map(escapeCell).join(', ') : 'none'}`,
-      `- Steps: ${(task.steps || []).map(escapeCell).join('; ')}`,
-      `- Verify: ${taskChecks(delivery, task).map((cmd) => `${cmd.id || ''}: ${cmd.command} ${(cmd.args || []).join(' ')}`).map(escapeCell).join('; ')}`,
-      `- Status: ${escapeCell(status)}`,
+      `- 关联需求：${(task.requirementIds || []).map(escapeCell).join(', ')}`,
+      `- 验收标准：${(task.acceptanceIds || []).map(escapeCell).join(', ')}`,
+      `- 允许改动的文件：${(task.files || []).map((file) => `${file.operation}:${file.path}`).map(escapeCell).join(', ')}`,
+      `- 依赖任务：${(task.dependsOn || []).length ? task.dependsOn.map(escapeCell).join(', ') : 'none'}`,
+      `- 执行步骤：${(task.steps || []).map(escapeCell).join('; ')}`,
+      `- 验证命令：${taskChecks(delivery, task).map((cmd) => `${cmd.id || ''}: ${cmd.command} ${(cmd.args || []).join(' ')}`).map(escapeCell).join('; ')}`,
+      `- 状态：${escapeCell(status)}`,
       '',
     ].join('\n')
   })
   const tasksMd = [
     generatedHeader('tasks'),
-    '# Tasks',
+    '# 任务清单',
     '',
     ...taskSections,
   ].join('\n')
@@ -376,23 +375,23 @@ export function renderDelivery(intake, delivery, taskResults = {}, options = {})
   })
   const traceMd = [
     generatedHeader('traceability'),
-    '# Traceability',
+    '# 需求追溯',
     '',
-    '| Requirement | Evidence | Ownership | Code | Task | Acceptance | Result |',
+    '| 需求 | 证据 | 职责归属 | 代码 | 任务 | 验收标准 | 结果 |',
     '| --- | --- | --- | --- | --- | --- | --- |',
     ...traceRows,
     '',
   ].join('\n')
 
   return {
-    'artifacts/design/acceptance.md': acceptanceMd + (delivery.schemaVersion === 2 ? '\n## Cases\n\n' + delivery.testCases.map((tc) => [
+    'artifacts/design/acceptance.md': acceptanceMd + (delivery.schemaVersion === 2 ? '\n## 验收用例\n\n' + delivery.testCases.map((tc) => [
       `### ${tc.id} (${tc.acceptanceIds.join(', ')})`,
-      `- Method/environment: ${tc.method} / ${tc.environmentId}`,
-      `- Required at: ${tc.requiredAt.join(', ')}`,
-      `- Preconditions: ${tc.preconditions.join('; ')}`,
-      `- Steps: ${tc.steps.join('; ')}`,
+      `- 方式与环境：${tc.method} / ${tc.environmentId}`,
+      `- 必须执行的阶段：${tc.requiredAt.join(', ')}`,
+      `- 前置条件：${tc.preconditions.join('; ')}`,
+      `- 执行步骤：${tc.steps.join('; ')}`,
       ...tc.expectations.map((expectation) => `- ${expectation.id} [${expectation.observable}]: ${expectation.expected}`),
-      `- Implementation: ${tc.implementation?.file || 'manual/inspection'} / ${tc.implementation?.testId || ''}`,
+      `- 测试实现：${tc.implementation?.file || 'manual/inspection'} / ${tc.implementation?.testId || ''}`,
       '',
     ].join('\n')).join('\n') : ''),
     'artifacts/design/tasks.md': tasksMd,
@@ -400,7 +399,7 @@ export function renderDelivery(intake, delivery, taskResults = {}, options = {})
   }
 }
 
-/** New work uses v2. v1 remains readable for migration and historical diagnosis. */
+/** 新需求默认使用 v2，保留 v1 读取能力以便迁移和排查历史记录。 */
 export function emptyDelivery() {
   return {
     schemaVersion: 2,

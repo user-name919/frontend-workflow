@@ -27,7 +27,7 @@ export function autofixBranch(repo) {
   return `autofix/${repo.baseBranch}`
 }
 
-// Dedicated worktree per repository: the developer's own checkout is never touched.
+// 每个仓库使用专用工作树，修复时不改动开发者正在使用的工作区。
 export async function prepareWorktree(home, repo) {
   const target = worktreePath(home, repo)
   const branch = autofixBranch(repo)
@@ -44,12 +44,12 @@ export async function prepareWorktree(home, repo) {
     if (branchExists) await git(repo.path, 'worktree', 'add', target, branch)
     else await git(repo.path, 'worktree', 'add', '-b', branch, target, repo.baseBranch)
   } else {
-    // Leftovers of an interrupted run; this directory is owned by the bugfix track only.
+    // 这里清理的是上次中断留下的专用目录，只有自动修复流程会使用它。
     await git(target, 'reset', '--hard')
     await git(target, 'clean', '-fd')
   }
 
-  // Keep up with the base branch without rewriting already-notified commits.
+  // 同步基线分支时保留原提交历史，避免已经通知给负责人的提交编号失效。
   try {
     await git(target, 'merge', '--no-edit', repo.baseBranch)
   } catch {

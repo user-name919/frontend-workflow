@@ -1,6 +1,6 @@
 <!-- generated:from=artifacts/design/delivery.json;kind=tasks;do-not-edit -->
 
-# Tasks
+# 任务清单
 
-Fill `artifacts/design/delivery.json`, then run `node .ai-dev/scripts/render-artifacts.mjs <feature-dir>`.
-Task execution status comes from `status.runtime.taskResults`, not from editing this file.
+填写 `artifacts/design/delivery.json` 后运行 `node .ai-dev/scripts/render-artifacts.mjs <feature-dir>`。
+任务执行状态以 `status.runtime.taskResults` 为准，请勿手动编辑此文件。

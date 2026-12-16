@@ -1,4 +1,4 @@
-// Deterministic bug fetch: no model involved, so idle polls cost no tokens.
+// 轮询直接查询缺陷系统，不调用模型，空闲时不会消耗模型用量。
 export async function fetchActiveBugs(config, fetchImpl = globalThis.fetch) {
   const items = []
   const seenCursors = new Set()

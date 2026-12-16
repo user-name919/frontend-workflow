@@ -155,7 +155,7 @@ export function validateReview(report, context = {}) {
     }
   }
 
-  // Spec-then-quality consistency
+  // 先判断规格是否满足，再决定是否进行质量审核。
   if (STAGE_DOC_GATES.has(report.gate)) {
     if (report.qualityVerdict !== 'not_run') {
       errors.push(err('STAGE_QUALITY_NOT_RUN', 'stage document reviews must set qualityVerdict=not_run'))
@@ -299,7 +299,7 @@ export async function acceptReview(featureDir, report, options = {}) {
   const snapshot = options.snapshot || (await readSnapshot(resolved, report.snapshotId))
   const freshness = await verifySnapshot(resolved, snapshot)
   if (!freshness.fresh) {
-    // Keep report on disk for audit, but do not accept as release decision.
+    // 保留报告用于追溯，但不能据此放行。
     await persistReport(resolved, report)
     throw new StoreError('STALE_REVIEW_SNAPSHOT', 'Review snapshot is no longer fresh; report retained without acceptance')
   }

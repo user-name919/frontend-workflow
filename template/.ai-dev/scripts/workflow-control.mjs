@@ -207,9 +207,9 @@ async function main(argv) {
   try {
     const { featureDir, action, requestPath } = parseArgs(argv)
     const result = await dispatch(featureDir, action, requestPath)
-    // migrate/transition/etc return full status — keep output JSON-serializable.
+    // 迁移、状态转换等操作返回完整状态，确保输出可序列化为 JSON。
     if (action !== 'inspect' && action !== 'migrate') {
-      // Still print status JSON for mutating commands.
+      // 写入命令也要输出更新后的状态，供后续命令读取。
     }
     if (action === 'migrate') {
       console.log(

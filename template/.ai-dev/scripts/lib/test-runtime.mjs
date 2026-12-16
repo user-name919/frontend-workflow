@@ -91,6 +91,7 @@ export function redactRuntimeURL(value) {
 
 /** 宿主/项目适配器负责实际启动与探测；通用层保证任何失败都停在业务测试之前。 */
 export async function prepareTestEntry(runtime, environment, tc, adapter) {
+  // 先记录实际使用的配置版本和入口，再收集各服务及前提的实测结果，便于定位环境阻塞。
   const observed = { profileId: runtime.profileId, configDigest: runtime.sha256, entryId: tc.entry.id, services: [], prerequisites: [] }
   let preparing = 'entry inputs'
   try {
@@ -134,6 +135,7 @@ export function runtimeEvidenceErrors(runtime, tc, context) {
     const data = {}
     for (const [name, binding] of Object.entries(tc.entry.bindings)) {
       if ((tc.entry.omitInputs || []).includes(name)) continue
+      // 从记录的绑定值还原入口输入，核对运行时实际访问的页面是否对应声明的用例。
       const actual = r.bindings?.[name]
       if (actual?.source !== binding.source) throw new Error('Binding provenance changed')
       const parts = binding.source.split('.')

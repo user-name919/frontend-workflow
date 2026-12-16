@@ -1,7 +1,7 @@
 <!-- generated:from=artifacts/analysis/intake.json;kind=evidence;do-not-edit -->
 
-# Evidence ledger
+# 证据台账
 
-| ID | Claim | Label | Source pointer | Repository pointer | Consequence |
+| 编号 | 结论 | 证据标签 | 原文位置 | 仓库位置 | 影响 |
 | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | Fill via intake.json then render-artifacts |
+| — | — | — | — | — | 填写 intake.json 后运行 render-artifacts |
