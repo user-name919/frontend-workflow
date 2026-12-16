@@ -14,6 +14,8 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import { computeProjectDigest } from './lib/snapshots.mjs'
+import { createHash } from 'node:crypto'
 import { currentRepositories, gitText, ownerOf, parseChanges, validPath } from './lib/workspace.mjs'
 import { traceCli } from './lib/monitor-events.mjs'
 import { mutateFeature, readFeature, StoreError } from './lib/workspace-store.mjs'
@@ -118,6 +120,7 @@ export async function recordCodeChanges(rawFeatureDir, rawPaths, options = {}) {
   if (projectRoot !== gitRoot) throw new Error('status.json project root does not match the Git repository')
 
   const repos = await currentRepositories(status)
+  const candidate = status.workspace && await computeProjectDigest(projectRoot, status.workspace)
   // Wiki 属于本次需求交付；自动纳入清单，避免调用方只列业务代码时漏掉文档。
   const uniquePaths = [...new Set([...rawPaths, ...(status.contextWiki?.path ? [status.contextWiki.path] : [])])]
     .map(rawPath => projectPath(projectRoot, rawPath))
@@ -204,6 +207,8 @@ export async function recordCodeChanges(rawFeatureDir, rawPaths, options = {}) {
       summary.patch = 'repositories/' + repo.id + '/changes.patch'
       const scoped = { ...summary, files: manifestFiles.filter(file => file.repositoryId === repo.id) }
       const content = JSON.stringify(scoped, null, 2) + '\n'
+      summary.filesDigest = createHash('sha256').update(content).digest('hex')
+      summary.patchDigest = createHash('sha256').update(patch).digest('hex')
       await writeFile(path.join(dir, 'changed-files.json'), content)
       await writeFile(path.join(dir, 'changes.patch'), patch)
     }
@@ -212,7 +217,7 @@ export async function recordCodeChanges(rawFeatureDir, rawPaths, options = {}) {
   const manifest = {
     projectRoot,
     branch: repositories[0].branch,
-    ...(status.workspace ? { repositories } : {}),
+    ...(status.workspace ? { repositories, candidateDigest: candidate.digest } : {}),
     baseCommit: status.project.baseCommit,
     recordedAt: now.toISOString(),
     files: manifestFiles,

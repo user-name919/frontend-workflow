@@ -7,6 +7,8 @@ description: Convert frontend PRDs, interface documents, and repository evidence
 
 Find the repository root, then read `.ai-dev/workflow.md` and `.ai-dev/constitution.md` completely before acting.
 
+For a Git submodule without local workflow assets, follow the Git superproject chain to the nearest installed workflow. Use its root for all feature paths. When status.workspace exists, follow the multi-project section of the workflow for projectScope, projectId, projectIds and per-repository evidence.
+
 ## Operate by state
 
 1. Locate the active feature under `.ai-dev/features/` or initialize one with `node .ai-dev/scripts/init-change.mjs --title <name> [--id <requirement-id>] [--id-source document|user]`. For a bugfix, search the project Wiki and feature records even when the user supplies no PRD. If the related feature is `COMPLETE`, pass `{"intent":"bugfix"}` in a request file to `workflow-control next`, then create a new feature using `init-change.mjs --title <fix> --follow-up <completed-id>`. Continue with the new feature and its bound original Wiki; do not stop merely because the old feature is complete or modify its old approvals. For a bugfix within an active feature, prepare the task with `--bugfix`; a `repairing` task is classified as a bugfix automatically.

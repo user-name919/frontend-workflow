@@ -121,14 +121,15 @@ test('a completed run survives ledger CAS conflict without replaying the process
   const f = await acceptanceFixture()
   f.delivery.verification.checks[1].args = ['-e', 'setTimeout(() => process.exit(0), 700)']
   await save(f)
-  const executing = run(f, 'lint')
-  // Wait for the durable running reference; this is the intentionally raced writer.
-  let status
-  for (let n = 0; n < 100; n++) {
-    status = await readFeature(f.featureDir)
-    if (Object.values(status.runtime.verifications || {}).some((ref) => ref.status === 'running')) break
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
+  // 等验证记录实际写入后再并发修改，避免慢机器上抢在 registerRun 之前写入。
+  let signalStart
+  const started = new Promise(resolve => { signalStart = resolve })
+  const executing = runVerification(f.featureDir, { scope: 'feature', checkId: 'lint' }, {
+    onProgress({ phase }) { if (phase === 'start') signalStart() },
+  })
+  await Promise.race([started, executing])
+  let status = await readFeature(f.featureDir)
+  assert.equal(Object.values(status.runtime.verifications)[0].status, 'running')
   await mutateFeature(f.featureDir, { expectedVersion: status.control.version, event: { type: 'test.concurrent', actor: 'test' } }, (draft) => { draft.testConcurrent = true })
   await assert.rejects(() => executing, { code: 'VERSION_CONFLICT' })
   status = await readFeature(f.featureDir)

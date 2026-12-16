@@ -155,3 +155,10 @@ export async function currentRepositories(status) {
   }
   return result
 }
+
+export function repositoryArtifacts(status) {
+  return (status.workspace?.repositories || []).flatMap(repo =>
+    ['changed-files.json', 'changes.patch'].map(file => ({
+      repositoryId: repo.id, path: 'artifacts/coding-changes/repositories/' + repo.id + '/' + file,
+    })))
+}

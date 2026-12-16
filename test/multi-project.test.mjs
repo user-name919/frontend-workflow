@@ -4,10 +4,13 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'n
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { suggestWorkspace } from '../template/.ai-dev/scripts/inspect-workspace.mjs'
 import { createFeatureWorkspace } from '../template/.ai-dev/scripts/init-change.mjs'
 import { recordCodeChanges } from '../template/.ai-dev/scripts/record-code-changes.mjs'
 import { captureVerificationSnapshot } from '../template/.ai-dev/scripts/lib/acceptance.mjs'
-import { verifySnapshot } from '../template/.ai-dev/scripts/lib/snapshots.mjs'
+import { openQaRound } from '../template/.ai-dev/scripts/lib/qa-round.mjs'
+import { createReviewPackage } from '../template/.ai-dev/scripts/lib/review-package.mjs'
+import { readSnapshot, verifySnapshot } from '../template/.ai-dev/scripts/lib/snapshots.mjs'
 import { prepareTask } from '../template/.ai-dev/scripts/prepare-task.mjs'
 import { checkProjectScope } from '../template/.ai-dev/scripts/lib/project-scope.mjs'
 import { runVerification } from '../template/.ai-dev/scripts/lib/verification.mjs'
@@ -151,4 +154,65 @@ test('task context includes child files, and verification runs in its project di
   assert.ok((await json(path.join(feature, brief.beforeFilesPath))).others['apps/web/remove.txt'].sha256)
   const record = await runVerification(feature, { checkId: 'lint' })
   assert.equal(record.status, 'passed')
+})
+
+test('final review seals every patch, rejects stale records and preserves pre-repair files', async t => {
+  const { root, child } = await fixture(t)
+  const feature = await init(root)
+  await writeFile(path.join(child, 'item.txt'), 'candidate')
+  const changed = ['apps/web/item.txt']
+  await recordCodeChanges(feature, changed)
+  const review = await createReviewPackage(feature, { gate: 'final' })
+  const pkg = await json(path.join(feature, review.manifestPath))
+  const repo = pkg.repositories.find(r => r.path === 'apps/web')
+  const patch = path.join(feature, repo.patchPath)
+  const bytes = await readFile(patch)
+  const snapshot = await readSnapshot(feature, review.snapshotId)
+  assert.equal((await verifySnapshot(feature, snapshot)).fresh, true)
+  await writeFile(patch, 'wrong patch')
+  assert.equal((await verifySnapshot(feature, snapshot)).fresh, false)
+  await assert.rejects(createReviewPackage(feature, { gate: 'final' }), { code: 'INVALID_REPOSITORY_EVIDENCE' })
+  await writeFile(patch, bytes)
+  await writeFile(path.join(child, 'item.txt'), 'new candidate')
+  await assert.rejects(createReviewPackage(feature, { gate: 'final' }), { code: 'STALE_REPOSITORY_CHANGES' })
+  const f = await acceptanceFixture()
+  t.after(() => rm(f.root, { recursive: true, force: true }))
+  await writeFile(path.join(feature, 'artifacts/analysis/intake.json'), JSON.stringify(f.intake))
+  await writeFile(path.join(feature, 'artifacts/design/delivery.json'), JSON.stringify(f.delivery))
+  const status = await readFeature(feature)
+  status.state = 'VERIFYING'
+  status.runtime.taskResults.T1 = { status: 'passed', reviewStatus: 'passed' }
+  await writeFile(path.join(feature, 'status.json'), JSON.stringify(status))
+  await openQaRound(feature, { actor: 'tester', expectedVersion: status.control.version, roundId: 'QA-1',
+    taskIds: ['T1'], defects: [{ title: 'content', actual: 'A', expected: 'B', sourceRef: 'issue-1', requirementIds: ['FR-1'] }] })
+  assert.deepEqual(await readFile(path.join(feature, 'revisions/qa/QA-1/repositories', repo.id, 'changes.patch')), bytes)
+})
+
+test('one repository can host nested projects with inferred dependencies and explicit scope', async t => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'monorepo-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  git(root, 'init', '-q', '-b', 'main')
+  await cp('template/.ai-dev', path.join(root, '.ai-dev'), { recursive: true })
+  await mkdir(path.join(root, 'a'))
+  await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'host', dependencies: { shared: '*' } }))
+  await writeFile(path.join(root, 'a/package.json'), JSON.stringify({ name: 'shared' }))
+  git(root, 'add', '.')
+  git(root, 'commit', '-qm', 'initial')
+  const config = await suggestWorkspace(root)
+  assert.equal(config.repositories.length, 1)
+  assert.equal(config.projects.length, 2)
+  assert.deepEqual(config.projects.find(p => p.id === 'host').dependencies, ['shared'])
+  await writeFile(path.join(root, '.ai-dev/workspace.json'), JSON.stringify(config))
+  const feature = await init(root)
+  const status = await readFeature(feature)
+  const intake = { projectScope: { writeProjects: ['shared'], readProjects: [], verifyProjects: ['shared', 'host'] } }
+  const delivery = { tasks: [{ id: 'T1', projectId: 'shared', files: [{ path: 'a/package.json' }] }],
+    verification: { checks: [{ id: 'both', kind: 'engineering', projectIds: ['shared', 'host'] }], finalCheckIds: ['both'] } }
+  checkProjectScope(status, intake, delivery)
+  await writeFile(path.join(root, 'a/package.json'), '{"name":"shared","version":"1.0.0"}')
+  const result = await recordCodeChanges(feature, ['a/package.json'])
+  assert.equal(result.repositories.length, 1)
+  assert.equal(result.files.find(f => f.path === 'a/package.json').status, 'modified')
+  await writeFile(path.join(root, '.ai-dev/workspace.json'), JSON.stringify(config, null, 2))
+  await assert.rejects(recordCodeChanges(feature, ['a/package.json']), /workspace.json changed/)
 })

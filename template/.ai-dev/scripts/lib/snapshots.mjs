@@ -11,7 +11,7 @@ import { access, mkdir, open, readFile, realpath, writeFile } from 'node:fs/prom
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { currentRepositories } from './workspace.mjs'
+import { currentRepositories, repositoryArtifacts } from './workspace.mjs'
 import { readFeature, StoreError } from './workspace-store.mjs'
 
 const GATE_INPUTS = {
@@ -210,6 +210,16 @@ export async function captureSnapshot(featureDir, options = {}) {
     freshness: item.freshness || 'live',
   }))
 
+  if (status.workspace && gate === 'final') {
+    const required = ['artifacts/coding-changes/changed-files.json', 'artifacts/coding-changes/changes.patch',
+      ...repositoryArtifacts(status).map(file => file.path)]
+    for (const file of required) {
+      const existing = inputs.find(input => input.space === 'feature' && input.path === file)
+      if (existing) existing.freshness = 'live'
+      else inputs.push({ space: 'feature', path: file, freshness: 'live' })
+    }
+  }
+
   // 即使 Wiki 被 Git 忽略，也要让任务、验收和终审证据绑定它的当前内容。
   if (['task', 'verification', 'final'].includes(gate) && status.contextWiki?.path &&
       !inputs.some((input) => input.space === 'project' && input.path === status.contextWiki.path)) {
@@ -240,6 +250,10 @@ export async function captureSnapshot(featureDir, options = {}) {
     if (!projectDigest && needsProjectDigest && (gate === 'final' || taskId)) {
       throw err('PROJECT_DIGEST_UNAVAILABLE', 'Unable to compute projectDigest for code review gate')
     }
+  }
+
+  if (status.workspace && gate === 'final') {
+    await checkRepositoryEvidence(resolved, status, projectDigest, captured)
   }
 
   const bodyForId = JSON.stringify({
@@ -349,4 +363,21 @@ export async function verifySnapshot(featureDir, snapshot) {
 /** CLI 入口，行为同 captureSnapshot。 */
 export async function captureSnapshotCli(featureDir, request) {
   return captureSnapshot(featureDir, request)
+}
+
+// 终审前核对实际候选与当时生成补丁的代码。只保存补丁自身的哈希无法发现旧补丁。
+export async function checkRepositoryEvidence(featureDir, status, candidate, captured) {
+  const manifest = JSON.parse(await readFile(path.join(featureDir, 'artifacts/coding-changes/changed-files.json'), 'utf8'))
+  const current = candidate ?? await computeProjectDigest(status.project.root, status.workspace)
+  if (!current || manifest.candidateDigest !== current.digest || manifest.undeclaredChanges?.length) {
+    throw err('STALE_REPOSITORY_CHANGES', 'Reconcile undeclared files and rerun record-code-changes for the current workspace')
+  }
+  for (const file of repositoryArtifacts(status)) {
+    const repo = manifest.repositories?.find(item => item.id === file.repositoryId)
+    const expected = file.path.endsWith('.patch') ? repo?.patchDigest : repo?.filesDigest
+    const input = captured?.find(item => item.space === 'feature' && item.path === file.path)
+    const actual = input ? input.sha256 : sha256Bytes(await readFile(path.join(featureDir, file.path)))
+    if (!expected || expected !== actual) throw err('INVALID_REPOSITORY_EVIDENCE', file.path)
+  }
+  return manifest
 }

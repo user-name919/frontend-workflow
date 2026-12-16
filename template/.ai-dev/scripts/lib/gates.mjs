@@ -5,6 +5,8 @@
  * 被谁控制触发：workflow-state / 校验脚本。
  */
 
+import { checkRepositoryEvidence } from './snapshots.mjs'
+import { ownerOf } from './workspace.mjs'
 import { checkProjectScope } from './project-scope.mjs'
 import { access, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -274,6 +276,20 @@ export async function evaluateGate(featureDir, gate, options = {}) {
 
   if (gate === 'final') {
     if (status.state !== 'COMPLETE') {
+      if (status.workspace) {
+        try {
+          const manifest = await checkRepositoryEvidence(resolved, status)
+          for (const file of manifest.files) {
+            if (file.path === status.contextWiki?.path) continue
+            const project = ownerOf(status.workspace.projects, file.path)
+            if (!project || project.repositoryId !== file.repositoryId || !intakeBundle.projectScope?.writeProjects?.includes(project.id)) {
+              errors.push(err('OUTSIDE_PROJECT_SCOPE', file.path))
+            }
+          }
+        } catch (error) {
+          errors.push(err(error.code || 'INVALID_REPOSITORY_EVIDENCE', error.message))
+        }
+      }
       try {
         await inspectContextWiki(status)
       } catch (error) {

@@ -59,6 +59,11 @@ export async function createReviewPackage(featureDir, options = {}) {
       afterFileDigests: after,
       naming: 'task-level before/after are separate from requirement-level changes.patch',
     },
+    ...(snapshot.projectDigest?.repositories ? {
+      repositories: snapshot.projectDigest.repositories.map(repo => ({
+        ...repo, ...(gate === 'final' ? { patchPath: 'artifacts/coding-changes/repositories/' + repo.id + '/changes.patch' } : {})
+      }))
+    } : {}),
     snapshotRef: `revisions/snapshots/${snapshot.id}.json`,
   }
 

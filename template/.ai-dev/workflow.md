@@ -1,5 +1,17 @@
 # 前端 SDD 工作流
 
+## 多项目工作空间
+
+从安装工作流的仓库根调用脚本。子模块内可通过 `git rev-parse --show-superproject-working-tree` 逐层找到安装目录。已有单项目需求沿用原流程。新需求可先运行 `node .ai-dev/scripts/inspect-workspace.mjs`。命令根据 Git 子模块和 `package.json` 建议项目及依赖，只输出供核对的配置。不要把样例或工具包直接当作业务项目。
+
+需要划分业务项目时，先确认 `.ai-dev/workspace.json`。它的 `schemaVersion` 为 1，`repositories` 每项含 `id` 和 `path`，包括 `.` 和每个子模块。`projects` 每项含 `id`、`path`、`repositoryId`，可选 `dependencies`、`description`、`conventions`。路径都相对工作空间。没有配置的子模块默认一仓一项目。子模块未初始化时先报告具体路径，保留本地代码、分支和引用。
+
+当 `status.workspace` 存在时，请按以下步骤操作。
+
+1. 确认各仓库的开始版本和原有改动。把可写、只参考、需要验证的项目编号分别写入 `intake.json` 的 `projectScope.writeProjects`、`readProjects`、`verifyProjects`，最后一组包括直接、间接使用改动项目的应用。对照业务入口、接口、依赖和历史上下文向人说明依据。
+2. 在 `delivery.json` 每个任务中声明一个 `projectId`，文件写完整工作空间相对路径，关联任务用 `dependsOn`。`verification.checks` 每项声明 `projectIds` 数组。单项目命令默认在所属目录运行，多项目命令默认在根目录运行，显式 `cwd` 相对工作空间。`finalCheckIds` 覆盖验证范围，多个可写项目要有一项覆盖它们的联合 `acceptance` 检查，验证实际业务流和各端运行版本。
+3. 调用 `record-code-changes.mjs` 时提供完整路径集合。审核总清单及 `artifacts/coding-changes/repositories/<id>/` 下逐仓清单和补丁，核对各端契约和联合验收。代码改变后重新生成、验证。交付时分别说明各仓库基线、当前提交和父仓库引用差异，保持人工提交与版本管理。
+
 ## Workspace
 
 每个需求保存在 `.ai-dev/features/<requirement-id>/`：
