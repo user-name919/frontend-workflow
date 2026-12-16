@@ -7,19 +7,16 @@
  * 被谁控制触发：主 Agent 跑本脚本（--title 必填，可选 --id / --id-source）；人也可在终端直接跑。
  */
 
-import { execFile as execFileCallback } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { access, cp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { inspectWorkspace, workflowRoot } from './lib/workspace.mjs'
 
 import { traceCli } from './lib/monitor-events.mjs'
 import { createContextWiki } from './lib/context-wiki.mjs'
 import { readFeature, StoreError } from './lib/workspace-store.mjs'
-
-const execFile = promisify(execFileCallback)
 
 async function exists(target) {
   try {
@@ -28,16 +25,6 @@ async function exists(target) {
   } catch {
     return false
   }
-}
-
-async function git(cwd, ...args) {
-  const result = await execFile('git', args, { cwd })
-  return result.stdout.trim()
-}
-
-async function gitStatus(cwd) {
-  const result = await execFile('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd })
-  return result.stdout
 }
 
 async function writeCodeBaseline(featureDir, projectRoot, initialChanges, baseCommit) {
@@ -87,22 +74,6 @@ function normalizeRequirementId(rawId) {
   return normalized
 }
 
-function parseInitialChanges(output) {
-  if (!output) return []
-  const entries = output.split('\0').filter(Boolean)
-  const changes = []
-  for (let index = 0; index < entries.length; index++) {
-    const line = entries[index]
-    const status = line.slice(0, 2).trim()
-    changes.push({ status, path: line.slice(3) })
-    if (/[RC]/.test(status)) {
-      const previous = entries[++index]
-      if (status.includes('R') && previous) changes.push({ status: 'D', path: previous })
-    }
-  }
-  return changes
-}
-
 /**
  * 在真实 git 仓库根下新建 features/<id>：拷模板、写 schema v2 状态、记下当前分支与 HEAD。
  * 同时扫描 porcelain 脏/未跟踪文件，写入 initialChanges 与 code-baseline 哈希，供后续 preExisting 对照。
@@ -110,7 +81,7 @@ function parseInitialChanges(output) {
  */
 export async function createFeatureWorkspace(rawProjectRoot, options) {
   if (!options?.title?.trim()) throw new Error('Requirement title is required')
-  const projectRoot = await realpath(await git(path.resolve(rawProjectRoot), 'rev-parse', '--show-toplevel'))
+  const projectRoot = await workflowRoot(path.resolve(rawProjectRoot))
   const aiDir = path.join(projectRoot, '.ai-dev')
   const templateDir = path.join(aiDir, 'templates')
   if (!await exists(templateDir)) throw new Error(`Template directory not found: ${templateDir}`)
@@ -147,11 +118,8 @@ export async function createFeatureWorkspace(rawProjectRoot, options) {
     followUpOf = { featureId: parentId, featurePath: path.relative(projectRoot, parentDir).split(path.sep).join('/') }
   }
 
-  const [branch, baseCommit, initialStatus] = await Promise.all([
-    git(projectRoot, 'branch', '--show-current'),
-    git(projectRoot, 'rev-parse', 'HEAD'),
-    gitStatus(projectRoot)
-  ])
+  const workspace = await inspectWorkspace(projectRoot)
+  const { branch, baseCommit, initialChanges } = workspace.repositories[0]
 
   const contextWiki = await createContextWiki(projectRoot, parent ? {
     title: parent.title,
@@ -190,8 +158,9 @@ export async function createFeatureWorkspace(rawProjectRoot, options) {
       root: projectRoot,
       branch: branch || null,
       baseCommit,
-      initialChanges: parseInitialChanges(initialStatus)
+      initialChanges
     },
+    ...(workspace.configDigest || workspace.repositories.length > 1 ? { workspace } : {}),
     control: status.control || {
       version: 0,
       nextEvent: 1,
@@ -215,7 +184,9 @@ export async function createFeatureWorkspace(rawProjectRoot, options) {
   await writeCodeBaseline(
     featureDir,
     projectRoot,
-    status.project.initialChanges,
+    workspace.repositories.flatMap(repo => repo.initialChanges.map(change => ({
+      ...change, path: path.posix.join(repo.path, change.path)
+    }))),
     baseCommit,
   )
   return featureDir
