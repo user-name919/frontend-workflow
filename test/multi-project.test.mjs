@@ -8,6 +8,10 @@ import { createFeatureWorkspace } from '../template/.ai-dev/scripts/init-change.
 import { recordCodeChanges } from '../template/.ai-dev/scripts/record-code-changes.mjs'
 import { captureVerificationSnapshot } from '../template/.ai-dev/scripts/lib/acceptance.mjs'
 import { verifySnapshot } from '../template/.ai-dev/scripts/lib/snapshots.mjs'
+import { prepareTask } from '../template/.ai-dev/scripts/prepare-task.mjs'
+import { checkProjectScope } from '../template/.ai-dev/scripts/lib/project-scope.mjs'
+import { runVerification } from '../template/.ai-dev/scripts/lib/verification.mjs'
+import { acceptanceFixture } from './helpers/acceptance.mjs'
 import { readFeature } from '../template/.ai-dev/scripts/lib/workspace-store.mjs'
 
 function git(cwd, ...args) {
@@ -96,4 +100,55 @@ test('a second uncommitted change inside the same submodule invalidates existing
   assert.equal((await verifySnapshot(feature, snapshot)).fresh, true)
   await writeFile(path.join(child, 'item.txt'), 'B')
   assert.equal((await verifySnapshot(feature, snapshot)).fresh, false)
+})
+
+function config() {
+  return { schemaVersion: 1, repositories: [{ id: 'root', path: '.' }, { id: 'web-repo', path: 'apps/web' }],
+    projects: [
+      { id: 'admin', path: 'apps/admin', repositoryId: 'root' },
+      { id: 'web', path: 'apps/web', repositoryId: 'web-repo', description: '学生作业', dependencies: ['admin'] }
+    ] }
+}
+
+test('project scope includes consumers, requires joint acceptance and rejects cross-project tasks', () => {
+  const status = { workspace: config() }
+  const intake = { projectScope: { writeProjects: ['admin'], readProjects: [], verifyProjects: ['admin'] } }
+  assert.throws(() => checkProjectScope(status, intake), /affected project/)
+  intake.projectScope.verifyProjects.push('web')
+  intake.projectScope.writeProjects.push('web')
+  const delivery = { tasks: [{ id: 'T1', projectId: 'web', files: [{ path: 'apps/admin/item.txt' }] }],
+    verification: { checks: [{ id: 'both', kind: 'engineering', projectIds: ['admin', 'web'] }], finalCheckIds: ['both'] } }
+  assert.throws(() => checkProjectScope(status, intake, delivery), /outside project/)
+  delivery.tasks[0].files[0].path = 'apps/web/item.txt'
+  assert.throws(() => checkProjectScope(status, intake, delivery), /joint acceptance/)
+  delivery.verification.checks[0].kind = 'acceptance'
+  checkProjectScope(status, intake, delivery)
+})
+
+test('task context includes child files, and verification runs in its project directory', async t => {
+  const { root, child } = await fixture(t)
+  await writeFile(path.join(root, '.ai-dev/workspace.json'), JSON.stringify(config()))
+  const feature = await init(root)
+  const { root: temp, intake, delivery } = await acceptanceFixture()
+  t.after(() => rm(temp, { recursive: true, force: true }))
+  intake.projectScope = { writeProjects: ['web'], readProjects: ['admin'], verifyProjects: ['web'] }
+  const task = delivery.tasks[0]
+  task.projectId = 'web'
+  task.files[0].path = 'apps/web/item.txt'
+  for (const check of delivery.verification.checks) check.projectIds = ['web']
+  const lint = delivery.verification.checks.find(check => check.id === 'lint')
+  lint.args = ['-e', 'process.exit(process.cwd() === process.argv[1] ? 0 : 1)', child]
+  for (const file of ['app.js','contract.json','fixture.json','tests/cases.spec.mjs','prd.md']) {
+    await cp(path.join(temp, file), path.join(root, file))
+  }
+  await writeFile(path.join(feature, 'artifacts/analysis/intake.json'), JSON.stringify(intake))
+  await writeFile(path.join(feature, 'artifacts/design/delivery.json'), JSON.stringify(delivery))
+  const status = await readFeature(feature)
+  status.state = 'VERIFYING'
+  await writeFile(path.join(feature, 'status.json'), JSON.stringify(status))
+  const brief = await prepareTask(feature, 'T1')
+  assert.equal((await json(path.join(feature, brief.requestPath))).project.description, '学生作业')
+  assert.ok((await json(path.join(feature, brief.beforeFilesPath))).others['apps/web/remove.txt'].sha256)
+  const record = await runVerification(feature, { checkId: 'lint' })
+  assert.equal(record.status, 'passed')
 })

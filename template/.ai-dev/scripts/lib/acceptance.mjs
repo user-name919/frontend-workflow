@@ -1,4 +1,5 @@
 /** Shared, read-only admission checks for tasks, final review and completion. */
+import { checkProjectScope } from './project-scope.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -115,6 +116,10 @@ export async function acceptanceReadiness(featureDir, options = {}) {
   const scope = options.scope || 'feature'
   const task = scope === 'task' ? delivery.tasks.find((item) => item.id === options.taskId) : null
   if (delivery.schemaVersion !== 2) return { ok: false, errors: [{ code: 'ACCEPTANCE_MIGRATION_REQUIRED', message: 'delivery v1 is historical command evidence; prepare and review a v2 upgrade' }], checks: [], cases: [] }
+  try { checkProjectScope(status, intake, delivery) } catch (error) {
+    add(error.code || 'INVALID_PROJECT_SCOPE', error.message)
+    return { ok: false, errors, checks: [], cases: [] }
+  }
   const validation = validateDelivery(intake, delivery, { phase: 'plan' })
   if (!validation.ok) return { ok: false, errors: validation.errors, checks: [], cases: [] }
   if (scope === 'task' && !task) add('UNKNOWN_TASK', options.taskId)

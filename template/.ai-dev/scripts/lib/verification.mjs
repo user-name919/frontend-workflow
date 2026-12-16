@@ -1,4 +1,5 @@
 /** Execute approved checks and persist source-bound, per-case evidence. No model calls. */
+import { checkDirectory, checkProjectScope } from './project-scope.mjs'
 import { execFile as execFileCallback } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
@@ -58,6 +59,7 @@ async function registerRun(featureDir, record, expectedVersion, actor) {
 export async function runVerification(featureDir, input = {}, { onProgress } = {}) {
   const resolved = path.resolve(featureDir)
   const { status, intake, delivery } = await loadAcceptance(resolved)
+  checkProjectScope(status, intake, delivery)
   const v2 = delivery.schemaVersion === 2
   const actor = input.actor || 'coordinator'
   const taskId = input.taskId || null
@@ -87,7 +89,9 @@ export async function runVerification(featureDir, input = {}, { onProgress } = {
   if (typeof command !== 'string' || !command || /[|;&\n\r]/.test(command) || (!path.isAbsolute(command) && command.includes(' '))) throw new StoreError('SHELL_FORBIDDEN', 'Use command + args; shell strings are forbidden')
   const args = check.args || []
   const projectRoot = await realpath(status.project.root)
-  const cwd = await realpath(path.resolve(projectRoot, check.cwd || '.'))
+  const expectedDir = path.resolve(projectRoot, checkDirectory(status, check))
+  const cwd = await realpath(expectedDir)
+  if (status.workspace && cwd !== expectedDir) throw new StoreError('PATH_ESCAPE', 'Check cwd cannot use a symlink')
   if (cwd !== projectRoot && !cwd.startsWith(`${projectRoot}${path.sep}`)) throw new StoreError('PATH_ESCAPE', 'Check cwd escapes project')
   const environment = v2 ? delivery.verification.environments.find((env) => env.id === check.environmentId) : null
   const before = await captureVerificationSnapshot(resolved, delivery, { taskId })
@@ -98,6 +102,7 @@ export async function runVerification(featureDir, input = {}, { onProgress } = {
   const record = {
     schemaVersion: v2 ? 2 : 1, id, sequence: status.control.version + 1, scope, taskId,
     attemptId: input.attemptId || null, checkId: check.id, environmentId: environment?.id || null,
+    ...(status.workspace ? { projectIds: check.projectIds } : {}),
     command, args, cwd, startedAt: new Date().toISOString(), endedAt: null,
     status: 'running', exitCode: null, timedOut: false, summary: '', cases: [], files: [],
     inputSnapshotId: before.id, outputSnapshotId: null,

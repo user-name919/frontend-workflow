@@ -5,6 +5,7 @@
  * 被谁控制触发：workflow-state / 校验脚本。
  */
 
+import { checkProjectScope } from './project-scope.mjs'
 import { access, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -216,6 +217,15 @@ export async function evaluateGate(featureDir, gate, options = {}) {
       if (req.disposition === 'included' && req.ownership === 'UNKNOWN') {
         errors.push(err('UNKNOWN_OWNERSHIP', `included requirement ${req.id} has UNKNOWN ownership`, { artifact: req.id }))
       }
+    }
+  }
+
+  if (status.workspace && !intakeBundle.__error) {
+    try {
+      const plan = ['plan', 'final'].includes(gate) ? await readJson(resolved, 'artifacts/design/delivery.json') : null
+      checkProjectScope(status, intakeBundle, plan)
+    } catch (error) {
+      errors.push(err(error.code || 'INVALID_PROJECT_SCOPE', error.message))
     }
   }
 

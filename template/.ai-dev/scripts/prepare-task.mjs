@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto'
 import { execFile as execFileCallback } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { currentRepositories } from './lib/workspace.mjs'
+import { checkDirectory, checkProjectScope } from './lib/project-scope.mjs'
 import { taskChecks } from './lib/acceptance-plan.mjs'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -122,7 +124,7 @@ function renderBrief({ task, requirements, acceptance, specExcerpts, planExcerpt
     ...(task.files || []).map((file) => `- ${file.operation}: ${file.path}`),
     '',
     '## Verify',
-    ...(task.verify || []).map((cmd) => `- ${cmd.command} ${(cmd.args || []).join(' ')}`.trim()),
+    ...(task.verify || []).map((cmd) => `- ${cmd.cwd ? "[" + cmd.cwd + "] " : ""}${cmd.command} ${(cmd.args || []).join(' ')}`.trim()),
     '',
     '## Search records',
     ...searchLines,
@@ -156,12 +158,19 @@ export async function prepareTask(featureDir, taskId, options = {}) {
   const definedTask = (delivery.tasks || []).find((item) => item.id === taskId)
   if (!definedTask) throw new StoreError('UNKNOWN_TASK', `Task ${taskId} is not in delivery.json`)
   status = await ensureContextWiki(resolved)
+  const taskFiles = [...(definedTask.files || [])]
+  const project = status.workspace?.projects.find(p => p.id === definedTask.projectId)
+  if (status.workspace) {
+    checkProjectScope(status, intake, { ...delivery, tasks: delivery.tasks.map(t =>
+      t === definedTask ? { ...t, files: taskFiles } : t) })
+  }
   const task = {
     ...definedTask,
-    files: (definedTask.files || []).some((file) => file.path === status.contextWiki.path)
-      ? definedTask.files
-      : [...(definedTask.files || []), { path: status.contextWiki.path, operation: 'modify' }],
-    verify: taskChecks(delivery, definedTask),
+    files: taskFiles.some((file) => file.path === status.contextWiki.path)
+      ? taskFiles
+      : [...taskFiles, { path: status.contextWiki.path, operation: 'modify' }],
+    verify: taskChecks(delivery, definedTask).map(check => project
+      ? { ...check, cwd: checkDirectory(status, check) } : check),
   }
 
   const attemptCount = Number(status.runtime?.attempts?.[taskId]?.count || 0)
@@ -193,7 +202,14 @@ export async function prepareTask(featureDir, taskId, options = {}) {
   for (const file of task.files || []) {
     allowed[file.path] = await digestFile(projectRoot, file.path)
   }
-  const listing = await listProjectFiles(projectRoot)
+  const listing = { files: [], note: null }
+  for (const repo of await currentRepositories(status)) {
+    const entries = await listProjectFiles(repo.dir)
+    if (entries.note) listing.note = entries.note
+    for (const file of entries.files) {
+      if (!repo.links?.some(link => link.file === file)) listing.files.push(path.posix.join(repo.path, file))
+    }
+  }
   const others = {}
   for (const file of listing.files) {
     if (allowed[file]) continue
@@ -209,6 +225,7 @@ export async function prepareTask(featureDir, taskId, options = {}) {
 
   const request = {
     projectRoot,
+    ...(project ? { project, projectScope: intake.projectScope } : {}),
     featureId: status.id,
     taskId,
     attemptId,
@@ -244,6 +261,8 @@ export async function prepareTask(featureDir, taskId, options = {}) {
     specExcerpts,
     planExcerpts,
     constraints: [
+      ...(project ? ['当前项目 ' + project.id + '，工作空间相对路径 ' + project.path,
+        project.description, project.conventions].filter(Boolean) : []),
       'Only edit allowedFiles',
       'Do not dispatch a reviewer',
       'Do not invent product decisions',
