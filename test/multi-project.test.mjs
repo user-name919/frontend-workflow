@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { createFeatureWorkspace } from '../template/.ai-dev/scripts/init-change.mjs'
+import { recordCodeChanges } from '../template/.ai-dev/scripts/record-code-changes.mjs'
+import { captureVerificationSnapshot } from '../template/.ai-dev/scripts/lib/acceptance.mjs'
+import { verifySnapshot } from '../template/.ai-dev/scripts/lib/snapshots.mjs'
 import { readFeature } from '../template/.ai-dev/scripts/lib/workspace-store.mjs'
 
 function git(cwd, ...args) {
@@ -62,4 +65,35 @@ test('uninitialized child cannot silently use the parent Git directory', async t
   git(root, 'submodule', 'deinit', '-q', 'apps/web')
   await assert.rejects(init(root), /apps\/web/)
   await assert.rejects(readFile(path.join(root, '.ai-dev/features/REQ-MULTI/status.json')), { code: 'ENOENT' })
+})
+
+test('repository patches preserve edits, deletes and new files, and catch undeclared child edits', async t => {
+  const { root, child } = await fixture(t)
+  const feature = await init(root)
+  const repo = (await readFeature(feature)).workspace.repositories[1]
+  await writeFile(path.join(root, 'apps/admin/item.txt'), 'admin version\n')
+  await writeFile(path.join(child, 'item.txt'), 'student version\n')
+  await unlink(path.join(child, 'remove.txt'))
+  await writeFile(path.join(child, 'new.txt'), 'new\n')
+  await writeFile(path.join(child, '遗漏.txt'), 'undeclared')
+  const result = await recordCodeChanges(feature, ['apps/web/item.txt', 'apps/admin/item.txt', 'apps/web/remove.txt', 'apps/web/new.txt'])
+  const byPath = new Map(result.files.map(f => [f.path, f]))
+  assert.equal(byPath.get('apps/web/item.txt').status, 'modified')
+  assert.equal(byPath.get('apps/web/remove.txt').status, 'deleted')
+  assert.equal(byPath.get('apps/web/new.txt').status, 'added')
+  assert.equal(byPath.get('apps/web/item.txt').repositoryId, repo.id)
+  assert.deepEqual(result.undeclaredChanges, ['apps/web/遗漏.txt'])
+  const patch = path.join(feature, 'artifacts/coding-changes/repositories', repo.id, 'changes.patch')
+  assert.match(await readFile(patch, 'utf8'), /-base\n\+student version/)
+  git(child, 'apply', '--reverse', '--check', patch)
+})
+
+test('a second uncommitted change inside the same submodule invalidates existing verification', async t => {
+  const { root, child } = await fixture(t)
+  const feature = await init(root)
+  await writeFile(path.join(child, 'item.txt'), 'A')
+  const snapshot = await captureVerificationSnapshot(feature, { schemaVersion: 2 })
+  assert.equal((await verifySnapshot(feature, snapshot)).fresh, true)
+  await writeFile(path.join(child, 'item.txt'), 'B')
+  assert.equal((await verifySnapshot(feature, snapshot)).fresh, false)
 })

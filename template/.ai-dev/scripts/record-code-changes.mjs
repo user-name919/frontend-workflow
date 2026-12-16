@@ -14,6 +14,7 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import { currentRepositories, gitText, ownerOf, parseChanges, validPath } from './lib/workspace.mjs'
 import { traceCli } from './lib/monitor-events.mjs'
 import { mutateFeature, readFeature, StoreError } from './lib/workspace-store.mjs'
 
@@ -26,11 +27,6 @@ async function exists(target) {
   } catch {
     return false
   }
-}
-
-async function git(cwd, ...args) {
-  const result = await execFile('git', args, { cwd })
-  return result.stdout.trimEnd()
 }
 
 function projectPath(projectRoot, rawPath) {
@@ -56,7 +52,7 @@ async function existedAtBase(projectRoot, baseCommit, relative) {
 
 async function differsFromBase(projectRoot, baseCommit, relative) {
   try {
-    await execFile('git', ['diff', '--quiet', baseCommit, '--', relative], { cwd: projectRoot })
+    await execFile('git', ['--literal-pathspecs', 'diff', '--quiet', baseCommit, '--', relative], { cwd: projectRoot })
     return false
   } catch (error) {
     // git diff --quiet：退出码 1 表示相对基线有差异，不是命令失败。
@@ -71,7 +67,7 @@ async function newFilePatch(projectRoot, relative) {
     return ''
   } catch (error) {
     // --no-index 对新文件同样用退出码 1 带回 patch 正文。
-    if (error.code === 1) return error.stdout.trimEnd()
+    if (error.code === 1) return error.stdout.replace(/\n$/, '')
     throw error
   }
 }
@@ -118,29 +114,37 @@ export async function recordCodeChanges(rawFeatureDir, rawPaths, options = {}) {
     ? options.expectedVersion
     : status.control.version
   const projectRoot = await realpath(status.project?.root)
-  const gitRoot = await realpath(await git(projectRoot, 'rev-parse', '--show-toplevel'))
+  const gitRoot = await realpath(await gitText(projectRoot, 'rev-parse', '--show-toplevel'))
   if (projectRoot !== gitRoot) throw new Error('status.json project root does not match the Git repository')
 
+  const repos = await currentRepositories(status)
   // Wiki 属于本次需求交付；自动纳入清单，避免调用方只列业务代码时漏掉文档。
   const uniquePaths = [...new Set([...rawPaths, ...(status.contextWiki?.path ? [status.contextWiki.path] : [])])]
     .map(rawPath => projectPath(projectRoot, rawPath))
-  const initialPaths = new Set((status.project.initialChanges || []).map(change => change.path))
   const files = []
   for (const file of uniquePaths) {
-    const baseExists = await existedAtBase(projectRoot, status.project.baseCommit, file.relative)
-    let currentExists = await exists(file.absolute)
+    if (!validPath(file.relative)) throw new Error('Invalid business path: ' + file.relative)
+    const repo = ownerOf(repos, file.relative)
+    const local = path.relative(repo.dir, file.absolute).split(path.sep).join('/')
+    if (!local || await realpath(path.dirname(file.absolute)).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return path.dirname(file.absolute)
+    }) !== path.dirname(file.absolute)) throw new Error('Invalid repository path: ' + file.relative)
+    const baseExists = await existedAtBase(repo.dir, repo.baseCommit, local)
+    const currentExists = await exists(file.absolute)
     if (currentExists && !(await lstat(file.absolute)).isFile()) {
       throw new Error(`${file.relative} must be a file`)
     }
     const changed = baseExists
-      ? (!currentExists || await differsFromBase(projectRoot, status.project.baseCommit, file.relative))
+      ? (!currentExists || await differsFromBase(repo.dir, repo.baseCommit, local))
       : currentExists
     if (!changed) continue
     files.push({
       ...file,
       currentExists,
       status: !baseExists ? 'added' : currentExists ? 'modified' : 'deleted',
-      preExisting: initialPaths.has(file.relative)
+      repo, local,
+      preExisting: repo.initialChanges?.some(change => change.path === local) || false
     })
   }
   files.sort((left, right) => left.relative.localeCompare(right.relative))
@@ -151,63 +155,76 @@ export async function recordCodeChanges(rawFeatureDir, rawPaths, options = {}) {
   for (const file of files) {
     manifestFiles.push({
       path: file.relative,
+      ...(status.workspace ? { repositoryId: file.repo.id, repositoryPath: file.local } : {}),
       status: file.status,
       preExisting: file.preExisting,
       link: await ensureCodeLink(codingRoot, projectRoot, file)
     })
   }
 
-  const tracked = files.filter(file => file.status !== 'added').map(file => file.relative)
+  const declared = new Set(uniquePaths.map(file => file.relative))
   const patches = []
-  if (tracked.length) {
-    const trackedPatch = await git(projectRoot, 'diff', '--binary', '--no-ext-diff', status.project.baseCommit, '--', ...tracked)
-    if (trackedPatch) patches.push(trackedPatch)
-  }
-  for (const file of files.filter(file => file.status === 'added')) {
-    const patch = await newFilePatch(projectRoot, file.relative)
-    if (patch) patches.push(patch)
-  }
-
-  const now = options.now || new Date()
-  const branch = await git(projectRoot, 'branch', '--show-current')
-
-  // Detect dirty paths vs base that were not declared in rawPaths (final must not silently drop them).
-  const declared = new Set(uniquePaths.map((file) => file.relative))
-  const porcelain = await git(projectRoot, 'status', '--porcelain=v1', '-z', '--untracked-files=all')
   const undeclaredChanges = []
-  // NUL 分隔保留中文、空格和换行路径；普通输出的 Git 引号会误报已声明文件。
-  const entries = porcelain.split('\0')
-  for (let index = 0; index < entries.length; index++) {
-    const line = entries[index]
-    if (!line) continue
-    const relatives = [line.slice(3)]
-    if (/[RC]/.test(line.slice(0, 2))) {
-      const previous = entries[++index]
-      // rename 的旧路径代表删除，也必须入账；copy 不改变原文件。
-      if (line.slice(0, 2).includes('R')) relatives.push(previous)
+  const repositories = []
+  for (const repo of repos) {
+    const owned = files.filter(file => file.repo === repo)
+    const tracked = owned.filter(file => file.status !== 'added').map(file => file.local)
+    const sections = []
+    if (tracked.length) {
+      const patch = await gitText(repo.dir, '--literal-pathspecs', 'diff', '--binary', '--no-ext-diff', repo.baseCommit, '--', ...tracked)
+      if (patch) sections.push(patch)
     }
-    for (const raw of relatives) {
-      const relative = (raw || '').split(path.sep).join('/')
-      if (!relative || relative.startsWith('.ai-dev/') || declared.has(relative)) continue
-      if (initialPaths.has(relative)) continue
-      if (!undeclaredChanges.includes(relative)) undeclaredChanges.push(relative)
+    for (const file of owned.filter(file => file.status === 'added')) {
+      const patch = await newFilePatch(repo.dir, file.local)
+      if (patch) sections.push(patch)
+    }
+    const patch = sections.length ? sections.join('\n') + '\n' : ''
+    if (patch) patches.push(patch)
+    const initial = new Set(repo.initialChanges?.map(change => change.path))
+    const porcelain = await gitText(repo.dir, 'status', '--porcelain=v1', '-z', '--untracked-files=all',
+      ...(status.workspace ? ['--ignore-submodules=all'] : []))
+    const dirty = parseChanges(porcelain).map(change => change.path)
+    if (status.workspace) {
+      const committed = await gitText(repo.dir, 'diff', '--name-only', '--no-renames', '--ignore-submodules=all', '-z', repo.baseCommit, 'HEAD')
+      dirty.push(...committed.split('\0').filter(Boolean))
+    }
+    for (const local of new Set(dirty)) {
+      const relative = path.posix.join(repo.path, local)
+      if (!local.startsWith('.ai-dev/') && !declared.has(relative) && !initial.has(local)) undeclaredChanges.push(relative)
+    }
+    const branch = await gitText(repo.dir, 'branch', '--show-current')
+    const summary = { id: repo.id, path: repo.path, branch: branch || null, baseCommit: repo.baseCommit }
+    repositories.push(summary)
+    if (status.workspace) {
+      const dir = path.join(codingChangesDir, 'repositories', repo.id)
+      await mkdir(dir, { recursive: true })
+      summary.head = await gitText(repo.dir, 'rev-parse', 'HEAD')
+      if (repo.parentId) Object.assign(summary, { parentId: repo.parentId, parentCommit: repo.parentCommit,
+        initialIndexCommit: repo.indexCommit, indexCommit: repo.currentPin })
+      summary.patch = 'repositories/' + repo.id + '/changes.patch'
+      const scoped = { ...summary, files: manifestFiles.filter(file => file.repositoryId === repo.id) }
+      const content = JSON.stringify(scoped, null, 2) + '\n'
+      await writeFile(path.join(dir, 'changed-files.json'), content)
+      await writeFile(path.join(dir, 'changes.patch'), patch)
     }
   }
-
+  const now = options.now || new Date()
   const manifest = {
     projectRoot,
-    branch: branch || null,
+    branch: repositories[0].branch,
+    ...(status.workspace ? { repositories } : {}),
     baseCommit: status.project.baseCommit,
     recordedAt: now.toISOString(),
     files: manifestFiles,
     undeclaredChanges,
     warnings: undeclaredChanges.length
-      ? ['Undeclared dirty paths detected; include them in record-code-changes or confirm they are out of scope for final']
+      ? [status.workspace ? 'Reconcile all undeclared changes before final review' :
+        'Undeclared dirty paths detected; include them in record-code-changes or confirm they are out of scope for final']
       : [],
   }
   await Promise.all([
     writeFile(path.join(codingChangesDir, 'changed-files.json'), `${JSON.stringify(manifest, null, 2)}\n`),
-    writeFile(path.join(codingChangesDir, 'changes.patch'), patches.length ? `${patches.join('\n')}\n` : '')
+    writeFile(path.join(codingChangesDir, 'changes.patch'), patches.join(''))
   ])
 
   await mutateFeature(

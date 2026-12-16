@@ -132,3 +132,26 @@ export async function inspectWorkspace(root) {
   }
   return { schemaVersion: 1, configDigest, repositories, projects }
 }
+
+export async function currentRepositories(status) {
+  const root = status.project.root
+  if (!status.workspace) return [{ ...status.project, id: 'root', path: '.', dir: root }]
+  const { repositories, configDigest } = status.workspace
+  validateEntries(repositories, 'repositories')
+  if (configDigest !== (await workspaceConfig(root)).configDigest) {
+    throw new Error('workspace.json changed after initialization. Recheck project scope and start a new baseline.')
+  }
+  const result = []
+  for (const repo of repositories) {
+    const dir = await repositoryRoot(root, repo)
+    const links = await gitlinks(dir)
+    const children = repositories.filter(child => child.parentId === repo.id)
+    if (links.length !== children.length || links.some(link => !children.some(child => child.path === path.posix.join(repo.path, link.file)))) {
+      throw new Error('Submodule layout changed: ' + repo.path)
+    }
+    const parent = result.find(entry => entry.id === repo.parentId)
+    const pin = parent?.links.find(link => path.posix.join(parent.path, link.file) === repo.path)
+    result.push({ ...repo, dir, links, currentPin: pin?.commit })
+  }
+  return result
+}

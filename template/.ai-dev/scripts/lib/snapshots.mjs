@@ -11,6 +11,7 @@ import { access, mkdir, open, readFile, realpath, writeFile } from 'node:fs/prom
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import { currentRepositories } from './workspace.mjs'
 import { readFeature, StoreError } from './workspace-store.mjs'
 
 const GATE_INPUTS = {
@@ -105,7 +106,17 @@ async function git(cwd, ...args) {
  * 项目侧 digest：HEAD + tracked/staged binary diff + 非忽略未跟踪文件哈希。
  * 排除 .ai-dev，不把文件原文嵌进返回值。非 git 仓库返回 null。
  */
-export async function computeProjectDigest(projectRoot) {
+export async function computeProjectDigest(projectRoot, workspace) {
+  if (workspace) {
+    const repositories = []
+    for (const repo of await currentRepositories({ project: { root: projectRoot }, workspace })) {
+      const hash = await computeProjectDigest(repo.dir)
+      if (!hash) throw err('PROJECT_DIGEST_UNAVAILABLE', repo.path)
+      repositories.push({ id: repo.id, path: repo.path, indexCommit: repo.currentPin, ...hash })
+    }
+    const digest = sha256Bytes(JSON.stringify({ configDigest: workspace.configDigest, repositories }))
+    return { algorithm: 'sha256', digest, head: repositories[0].head, repositories }
+  }
   if (!projectRoot) return null
   try {
     await execFile('git', ['rev-parse', '--is-inside-work-tree'], { cwd: projectRoot })
@@ -225,7 +236,7 @@ export async function captureSnapshot(featureDir, options = {}) {
 
   let projectDigest = null
   if (needsProjectDigest) {
-    projectDigest = await computeProjectDigest(projectRoot)
+    projectDigest = await computeProjectDigest(projectRoot, status.workspace)
     if (!projectDigest && needsProjectDigest && (gate === 'final' || taskId)) {
       throw err('PROJECT_DIGEST_UNAVAILABLE', 'Unable to compute projectDigest for code review gate')
     }
@@ -318,7 +329,7 @@ export async function verifySnapshot(featureDir, snapshot) {
       (item) => item.space === 'project' && item.freshness === 'live',
     )
     if (snapshot.projectDigest || liveProjectInputs || snapshot.gate === 'final' || snapshot.taskId) {
-      const currentDigest = await computeProjectDigest(projectRoot)
+      const currentDigest = await computeProjectDigest(projectRoot, status.workspace)
       if (!currentDigest) {
         changes.push({ space: 'project', path: '.', reason: 'projectDigest unavailable' })
       } else if (currentDigest.digest !== snapshot.projectDigest.digest) {
